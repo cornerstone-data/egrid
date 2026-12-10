@@ -52,7 +52,21 @@ eia_923 <- check_file_exists(glue::glue("data/1_production_model/clean_data/eia/
 eia_860 <- check_file_exists(glue::glue("data/1_production_model/clean_data/eia/{params$eGRID_year}/eia_860_clean.RDS")) # read in all 860 files
 
 eia_923_gen <- eia_923$generator_data
-eia_923_gen_fuel <- eia_923$generation_and_fuel_combined
+
+# xwalk for plants where EIA-923 and EIA-860 report different prime movers for the same generators
+### Note: check for updates or changes each data year ###
+xwalk_prime_mover <-
+  read_csv("data/1_production_model/static_tables/xwalk_eia_923_860_prime_mover.csv",
+           col_types = "ccccc") %>%
+  filter(year == params$eGRID_year) %>%
+  select(plant_id, prime_mover = prime_mover_923, prime_mover_860)
+
+eia_923_gen_fuel <-
+  eia_923$generation_and_fuel_combined %>%
+  left_join(xwalk_prime_mover, by = c("plant_id", "prime_mover")) %>%
+  mutate(prime_mover = coalesce(prime_mover_860, prime_mover)) %>% # use EIA-860 prime mover so generation is distributed to the plant's generators
+  select(-prime_mover_860)
+
 eia_860_boiler <- eia_860$boiler_generator
 eia_860_combined <- eia_860$combined %>% 
                     select(plant_id, # keeping only necessary files for to streamline joins
