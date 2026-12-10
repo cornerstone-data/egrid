@@ -120,6 +120,9 @@ cols_to_sum <-
     "nox_rate_lbs_mmbtu",
     "heat_input_mmbtu")
 
+# Units outside the Acid Rain Program and RGGI may not report CO2 to EPA, so a blank means not reported rather than zero
+co2_cols <- c("co2_mass_short_tons", "co2_rate_short_tons_mmbtu")
+
 ozone_months <- c(5:9) # setting ozone months, which are May through September
 
 # process and clean emissions data for all temporal_res conditions
@@ -151,7 +154,8 @@ emissions_groupby_cols <- c(temporal_res_cols, emissions_groupby_cols) # only su
 emissions_data_r_2 <-
   emissions_data_r %>%
   group_by(pick(all_of(emissions_groupby_cols))) %>%
-  mutate(across(all_of(cols_to_sum), ~ sum(.x, na.rm = TRUE), .names = "{.col}")) %>%
+  mutate(across(all_of(setdiff(cols_to_sum, co2_cols)), ~ sum(.x, na.rm = TRUE)),
+         across(all_of(co2_cols), ~ if (all(is.na(.x))) NA_real_ else sum(.x, na.rm = TRUE))) %>% # keep all-blank CO2 as NA so it is estimated in the unit file
   ungroup() %>%
   select(all_of(emissions_select_cols)) %>% # will only keep temporal_res columns specified by params$temporal_res
   distinct()
