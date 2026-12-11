@@ -121,6 +121,7 @@ xwalk_eia_epa <-
                                   EPA_FUEL_TYPE = "c", 
                                   EIA_PLANT_ID = "c", 
                                   EIA_GENERATOR_ID = "c", 
+                                  EIA_BOILER_ID = "c", 
                                   EIA_FUEL_TYPE = "c", 
                                   EIA_UNIT_TYPE = "c")) %>% # define col_types to all be characters
    janitor::clean_names() 
@@ -450,6 +451,122 @@ epa_6 <-
   mutate(id = paste0(plant_id, "_", unit_id, "_", prime_mover))
 
 
+# Identify EIA units that EPA does not monitor at plants in EPA -----------
+
+# EPA monitors only some units at some plants (ex: engines and older turbines are often exempt).
+# The EIA units at these plants are added below if they burn fossil fuel, generated power, and cannot be linked to an EPA unit.
+# An EIA unit is linked to an EPA unit by ID, by the EPA-EIA crosswalk, through its boiler, or (combined cycles) by sharing an EIA unit code with a linked generator.
+
+clean_unit_id <- function(x) str_remove(str_remove_all(str_to_upper(x), "[^A-Z0-9]"), "^0+") # ignore special characters and leading zeroes
+unit_number <- function(x) str_remove(clean_unit_id(x), "^[A-Z]+0*") # also ignore leading letters (ex: CT4 and GT04)
+
+fossil_fuels <-
+  read_csv("data/1_production_model/static_tables/fuel_type_categories.csv",
+           col_types = cols(.default = "c")) %>%
+  select(coal_fuels, oil_fuels, gas_fuels, other_ff) %>%
+  unlist() %>%
+  intersect(combustion_fuels)
+
+# EIA generators and boilers at plants in EPA
+eia_gens_epa_plants <-
+  eia_860$combined %>%
+  filter(plant_id %in% epa_6$plant_id) %>%
+  distinct(plant_id, generator_id, prime_mover, energy_source_1, unit_code) %>%
+  mutate(id = paste0(plant_id, "_", generator_id),
+         gen_key = paste0(plant_id, "_", clean_unit_id(generator_id)),
+         gen_key_number = paste0(plant_id, "_", unit_number(generator_id)))
+
+eia_boil_gen_epa_plants <-
+  eia_860$boiler_generator %>%
+  filter(plant_id %in% epa_6$plant_id) %>%
+  mutate(id_gen = paste0(plant_id, "_", generator_id),
+         boil_key = paste0(plant_id, "_", clean_unit_id(boiler_id)),
+         gen_key = paste0(plant_id, "_", clean_unit_id(generator_id)))
+
+eia_unit_keys <- c(eia_gens_epa_plants$gen_key, eia_boil_gen_epa_plants$boil_key)
+
+# link EPA units to EIA units by ID. The number alone (ex: CT4 and GT04) is used only where no other link exists
+epa_unit_links <-
+  epa_6 %>%
+  group_by(plant_id, unit_id) %>%
+  summarize(ran = any(heat_input > 0, na.rm = TRUE), .groups = "drop") %>%
+  mutate(unit_clean = clean_unit_id(unit_id),
+         key_id = paste0(plant_id, "_", unit_clean),
+         key_number = paste0(plant_id, "_", unit_number(unit_id)))
+
+# link EPA units to EIA units by crosswalk
+epa_xwalk_links <-
+  epa_unit_links %>%
+  inner_join(xwalk_eia_epa %>%
+               filter(eia_plant_id == epa_plant_id) %>%
+               mutate(unit_clean = clean_unit_id(epa_unit_id)) %>%
+               select(plant_id = epa_plant_id, unit_clean, eia_generator_id, eia_boiler_id),
+             by = c("plant_id", "unit_clean"),
+             relationship = "many-to-many") %>%
+  pivot_longer(c(eia_generator_id, eia_boiler_id), values_to = "eia_id", values_drop_na = TRUE) %>%
+  mutate(key = paste0(plant_id, "_", clean_unit_id(eia_id))) %>%
+  filter(key %in% eia_unit_keys) %>%
+  distinct(plant_id, unit_id, key)
+
+epa_unit_links_2 <-
+  epa_unit_links %>%
+  mutate(linked = key_id %in% eia_unit_keys |
+                  paste(plant_id, unit_id) %in% paste(epa_xwalk_links$plant_id, epa_xwalk_links$unit_id),
+         linked_number = !linked & key_number %in% eia_gens_epa_plants$gen_key_number)
+
+# plants where an EPA unit that ran cannot be linked to any EIA unit. We cannot tell which EIA units EPA monitors, so none are added
+### Note: check for updates or changes each data year ###
+epa_plants_unlinked <-
+  epa_unit_links_2 %>%
+  filter(ran, !linked, !linked_number) %>%
+  distinct(plant_id) %>%
+  pull(plant_id) %>%
+  c(., manual_corrections$update[manual_corrections$column_to_update == "plant_id"]) # EPA units at these plants are still under another plant ID at this step
+
+epa_linked_keys <-
+  c(epa_unit_links_2$key_id,
+    epa_xwalk_links$key)
+
+epa_linked_keys <- # add generators fed by linked boilers
+  c(epa_linked_keys,
+    eia_boil_gen_epa_plants$gen_key[eia_boil_gen_epa_plants$boil_key %in% epa_linked_keys])
+
+epa_linked_numbers <- epa_unit_links_2$key_number[epa_unit_links_2$linked_number]
+
+epa_linked_unit_codes <-
+  eia_gens_epa_plants %>%
+  filter(gen_key %in% epa_linked_keys | gen_key_number %in% epa_linked_numbers, !is.na(unit_code)) %>%
+  mutate(id_code = paste0(plant_id, "_", unit_code)) %>%
+  pull(id_code)
+
+gens_not_in_epa <-
+  eia_gens_epa_plants %>%
+  filter(!plant_id %in% epa_plants_unlinked,
+         !gen_key %in% epa_linked_keys,
+         !gen_key_number %in% epa_linked_numbers,
+         !(prime_mover %in% c("CA", "CT", "CS", "ST") & paste0(plant_id, "_", unit_code) %in% epa_linked_unit_codes),
+         energy_source_1 %in% fossil_fuels) %>% # biomass units are added from the biomass table below
+  inner_join(gen_file %>% filter(generation > 0) %>% select(plant_id, generator_id, prime_mover),
+             by = c("plant_id", "generator_id", "prime_mover"))
+
+gens_not_in_epa_ids <- gens_not_in_epa$id
+
+# boilers that feed only these generators
+boilers_not_in_epa_ids <-
+  eia_boil_gen_epa_plants %>%
+  group_by(plant_id, boiler_id) %>%
+  filter(!any(gen_key %in% epa_linked_keys),
+         any(id_gen %in% gens_not_in_epa_ids)) %>%
+  ungroup() %>%
+  mutate(id = paste0(plant_id, "_", boiler_id)) %>%
+  pull(id)
+
+units_not_in_epa_ids <- c(gens_not_in_epa_ids, boilers_not_in_epa_ids)
+
+print(glue::glue("{n_distinct(gens_not_in_epa_ids)} EIA generators that EPA does not monitor identified at {n_distinct(gens_not_in_epa$plant_id)} plants in EPA."))
+print(glue::glue("{length(epa_plants_unlinked)} plants in EPA have units that cannot be linked to EIA and are not checked for missing units: {paste(epa_plants_unlinked, collapse = ', ')}"))
+
+
 # Include EIA units (generators and boilers) -----------
 
 ## EIA boilers ----------
@@ -616,7 +733,7 @@ eia_boilers_to_add <-
   eia_923_boilers_heat %>% 
   mutate(id = paste0(plant_id, "_", boiler_id), 
          id_pm = paste0(plant_id, "_", boiler_id, "_", prime_mover)) %>%
-  filter(!plant_id %in% epa_6$plant_id, # removing boilers that are in plants in EPA
+  filter(!plant_id %in% epa_6$plant_id | id %in% boilers_not_in_epa_ids, # removing boilers that are in plants in EPA, unless EPA does not monitor them
          !plant_id %in% epa_plants_to_delete$plant_id) %>% # removing plants that are in epa_plants_to_delete
   filter(id %in% eia_860_boil_gen_ids | id_pm %in% eia_860_combined_ids) %>%  # keeping only boilers that are in 860, under boiler or unit id
   mutate(heat_input_source = "EIA Unit-level Data") %>% 
@@ -660,7 +777,7 @@ eia_860_generators_to_add <-
   eia_860$combined %>% 
   mutate(id = paste0(plant_id, "_", generator_id),
          id_pm = paste0(plant_id, "_", generator_id, "_", prime_mover)) %>% 
-  filter(!(plant_id %in% epa_6$plant_id & !id_pm %in% renewable_ids), # removing generators from plants in EPA, unless it is a renewable generator
+  filter(!(plant_id %in% epa_6$plant_id & !id_pm %in% renewable_ids & !id %in% gens_not_in_epa_ids), # removing generators from plants in EPA, unless it is a renewable generator or EPA does not monitor it
          !id %in% eia_860_gens_to_remove, 
          !plant_id %in% epa_plants_to_delete$plant_id) %>%  
   select(plant_id, 
@@ -1060,6 +1177,38 @@ all_units_3 <-
   all_units_2 %>% 
   rows_update(filled_heat_inputs,
               by = c(temporal_res_cols, "plant_id", "unit_id", "prime_mover"))
+
+## Limit heat input of units that EPA does not monitor --------
+
+# The heat input of EIA units added at plants in EPA cannot exceed the plant's EIA-923 heat input that is not already in other units.
+# This prevents double counting where EPA units cover more of the plant than we can link.
+
+heat_not_in_epa <-
+  all_units_3 %>%
+  filter(plant_id %in% gens_not_in_epa$plant_id, !primary_fuel_type %in% c("NUC", "GEO", "SUN", "WAT", "WND")) %>%
+  mutate(added = paste0(plant_id, "_", unit_id) %in% units_not_in_epa_ids) %>%
+  group_by(plant_id) %>%
+  summarize(heat_added = sum(heat_input[added], na.rm = TRUE),
+            heat_other = sum(heat_input[!added], na.rm = TRUE)) %>%
+  left_join(eia_923$generation_and_fuel_combined %>%
+              filter(fuel_type %in% combustion_fuels) %>%
+              group_by(plant_id) %>%
+              summarize(heat_eia = sum(tot_mmbtu, na.rm = TRUE)),
+            by = "plant_id") %>%
+  mutate(heat_ratio = if_else(heat_added > 0, (coalesce(heat_eia, 0) - heat_other) / heat_added, 0),
+         heat_ratio = pmin(1, pmax(0, heat_ratio)))
+
+all_units_3 <-
+  all_units_3 %>%
+  left_join(heat_not_in_epa %>% select(plant_id, heat_ratio), by = "plant_id") %>%
+  mutate(added = !is.na(heat_ratio) & source %in% c("923_boilers", "860_generators") &
+                 paste0(plant_id, "_", unit_id) %in% units_not_in_epa_ids,
+         heat_input = if_else(added, heat_input * heat_ratio, heat_input)) %>%
+  filter(!(added & heat_ratio == 0)) %>% # remove added units at plants with no remaining heat input
+  select(-added, -heat_ratio)
+
+print(glue::glue("Heat input of EIA units added at plants in EPA: {round(sum(heat_not_in_epa$heat_added * heat_not_in_epa$heat_ratio))} mmBtu, after reducing {sum(heat_not_in_epa$heat_ratio < 1)} of {nrow(heat_not_in_epa)} plants to their remaining EIA-923 heat input."))
+
 
 
 # Additional updates before emissions ------
