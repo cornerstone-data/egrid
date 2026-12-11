@@ -153,11 +153,11 @@ if (bio_units_to_add_flag) {
 ### Note: check for updates or changes each data year ###
 epa_plants_to_delete <- 
   read_csv("data/1_production_model/static_tables/epa_plants_to_delete.csv", 
-            col_types = "ic") %>% 
+            col_types = cols_only(Year = "i", `ORIS Code` = "c", `Last Year` = "i")) %>% 
   janitor::clean_names() %>% 
+  filter(year <= params$eGRID_year, is.na(last_year) | last_year >= params$eGRID_year) %>% # deletions apply from year through last_year (no end if blank)
   select("year",
-         "plant_id" = "oris_code") %>% 
-  filter(year <= params$eGRID_year)
+         "plant_id" = "oris_code")
 
 
 # Emission factors 
