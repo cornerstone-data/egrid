@@ -273,6 +273,7 @@ epa_2 <-
     ### Note: check for updates or changes each data year ###
     unit_id = case_when( 
       !is.na(update) ~ update, # update unit ID from manual_corrections
+      plant_id == "10865" ~ str_replace(unit_id, "^FBC", "CFB"), # ADM Decatur boilers are FBC1-9 in EPA and CFB1-9 in EIA
       TRUE ~ unit_id) 
   )
 
@@ -838,7 +839,8 @@ units_missing_heat_ozone <- # identify ozone units that are missing heat input
 
 units_missing_heat <- 
   rbind(units_missing_heat_unit, 
-        units_missing_heat_ozone)
+        units_missing_heat_ozone) %>%
+  distinct() # ozone reporters with no heat input in any month are in both dataframes
 
 print(glue::glue("{nrow(units_missing_heat %>% 
                         select(plant_id, unit_id, prime_mover) %>% 
@@ -911,13 +913,9 @@ units_missing_heat_2 <- # creating updated dataframe with remaining missing heat
 
 ### Match units EIA-923 boiler file on plant and boiler id -------
 
-eia_923_boiler_update_heat <- 
-  eia_923_boilers_2 %>%  
-  select(all_of(temporal_res_cols), plant_id, unit_id = boiler_id, prime_mover, fuel_consum, heat_input) %>% 
-  group_by(pick(all_of(temporal_res_cols)), plant_id, unit_id, prime_mover) %>% 
-  slice_max(fuel_consum, n = 1, with_ties = FALSE) %>% 
-  select(-fuel_consum) %>% 
-  distinct() %>% 
+eia_923_boiler_update_heat <- # total heat input of each boiler across all fuels
+  eia_923_boilers_heat %>% 
+  select(all_of(temporal_res_cols), plant_id, unit_id = boiler_id, prime_mover, heat_input) %>% 
   drop_na(heat_input)
 
 units_heat_updated_boiler_matches <- 
