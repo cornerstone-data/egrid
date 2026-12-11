@@ -81,9 +81,9 @@ xwalk_eia_epa <- # xwalk for updating certain plants to EPA plant names and ids
 
 epa_plants_to_delete <- 
   read_csv("data/1_production_model/static_tables/epa_plants_to_delete.csv", 
-           col_types = cols_only(Year = "i", `ORIS Code` = "c")) %>%
+           col_types = cols_only(Year = "i", `ORIS Code` = "c", `Last Year` = "i")) %>%
   janitor::clean_names() %>% 
-  filter(year <= params$eGRID_year) %>% # match unit file: deletions apply from their year onward
+  filter(year <= params$eGRID_year, is.na(last_year) | last_year >= params$eGRID_year) %>% # match unit file: deletions apply from year through last_year
   select("plant_id" = oris_code)
 
 manual_corrections <- # manual corrections needed for generator file
