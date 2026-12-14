@@ -157,5 +157,5 @@ year,facility_name,plant_id,unit_id,primary_fuel_type,prime_mover,notes,fuel_cod
 2025,Los Angeles Refinery Wilmington,54451,G2,OG,GT,OG is produced refinery gases which are fed to the COGEN.,PRG,
 2025,Signal Hill West Unit,57702,1,OG,GT,A combination of produced oilfield gas and gas purchased from a utility pipeline.,PRG,
 2025,Neptune Gas Processing Plant,56139,NPCG,OTH,OT,"OGE updated_oth_energy_source_codes.csv: OG, plant type (refinery) and fuel heat content",OG,
-2025,Chalmette Refining LLC,50626,GEN1,OTH,OT,"OGE updated_oth_energy_source_codes.csv: PC, plant type (refinery) and fuel heat content",PC,
+2025,Chalmette Refining LLC,50626,GEN1,OTH,OT,"Power-recovery turbine on the catalytic cracker; EIA reports all cracker coke burn as its fuel. WH, not OGE PC (issue #6)",WH,
 2025,Kapaia Power Station,56258,CT1,OTH,GT,"OGE updated_oth_energy_source_codes.csv: DFO, fuel heat content; unit already DFO in eGRID unit file, generator ES1 is OTH",DFO,
