@@ -1310,6 +1310,11 @@ if(params$temporal_res == "annual") {
   ozone_months <- c(5:9)
   
   # sum values to annual level
+  # ozone-season values are blank when the annual value is blank, or when the plant generated in May-September but has no values for those months.
+  # Otherwise a plant that did not run in May-September gets 0, not blank.
+  oz_missing <- function(x, gen, month) {
+    all(is.na(x)) | (all(is.na(x[month %in% ozone_months])) & sum(gen[month %in% ozone_months], na.rm = TRUE) > 0)
+  }
   plants_annual <- 
     plant_file_23 %>% 
     group_by(year, plant_id, plant_state, num_generators, nameplate_capacity, 
@@ -1319,25 +1324,25 @@ if(params$temporal_res == "annual") {
              primary_fuel_type, primary_fuel_category, coal_flag, combust_flag, ps_flag, chp_flag
              ) %>% 
     summarize(
-      generation_oz = if_else(all(is.na(generation[month %in% ozone_months])), NA_real_, 
+      generation_oz = if_else(all(is.na(generation)), NA_real_, 
                               sum(generation[month %in% ozone_months], na.rm = TRUE)),
-      unadj_heat_input_oz = if_else(all(is.na(unadj_heat_input[month %in% ozone_months])), NA_real_, 
+      unadj_heat_input_oz = if_else(oz_missing(unadj_heat_input, generation, month), NA_real_, 
                                     sum(unadj_heat_input[month %in% ozone_months], na.rm = TRUE)),
-      unadj_combust_heat_input_oz = if_else(all(is.na(unadj_combust_heat_input[month %in% ozone_months])), NA_real_, 
+      unadj_combust_heat_input_oz = if_else(oz_missing(unadj_combust_heat_input, generation, month), NA_real_, 
                                     sum(unadj_combust_heat_input[month %in% ozone_months], na.rm = TRUE)),
-      unadj_nox_oz_mass = if_else(all(is.na(unadj_nox_mass[month %in% ozone_months])), NA_real_, 
+      unadj_nox_oz_mass = if_else(oz_missing(unadj_nox_mass, generation, month), NA_real_, 
                                   sum(unadj_nox_mass[month %in% ozone_months], na.rm = TRUE)),
-      heat_input_oz = if_else(all(is.na(heat_input[month %in% ozone_months])), NA_real_, 
+      heat_input_oz = if_else(oz_missing(heat_input, generation, month), NA_real_, 
                               sum(heat_input[month %in% ozone_months], na.rm = TRUE)),
-      combust_heat_input_oz = if_else(all(is.na(combust_heat_input[month %in% ozone_months])), NA_real_, 
+      combust_heat_input_oz = if_else(oz_missing(combust_heat_input, generation, month), NA_real_, 
                                       sum(combust_heat_input[month %in% ozone_months], na.rm = TRUE)),
-      nox_oz_mass = if_else(all(is.na(nox_mass[month %in% ozone_months])), NA_real_, 
+      nox_oz_mass = if_else(oz_missing(nox_mass, generation, month), NA_real_, 
                             sum(nox_mass[month %in% ozone_months], na.rm = TRUE)),
-      nox_oz_biomass = if_else(all(is.na(nox_biomass[month %in% ozone_months])), NA_real_, 
+      nox_oz_biomass = if_else(oz_missing(nox_biomass, generation, month), NA_real_, 
                             sum(nox_biomass[month %in% ozone_months], na.rm = TRUE)),
-      chp_combust_heat_input_oz = if_else(all(is.na(chp_combust_heat_input[month %in% ozone_months])), NA_real_, 
+      chp_combust_heat_input_oz = if_else(oz_missing(chp_combust_heat_input, generation, month), NA_real_, 
                                           sum(chp_combust_heat_input[month %in% ozone_months], na.rm = TRUE)),
-      chp_nox_oz = if_else(all(is.na(chp_nox[month %in% ozone_months])), NA_real_, 
+      chp_nox_oz = if_else(oz_missing(chp_nox, generation, month), NA_real_, 
                               sum(chp_nox[month %in% ozone_months], na.rm = TRUE)),
       across(all_of(cols_to_sum), 
              ~if_else(all(is.na(.x)), NA_real_, sum(.x, na.rm = TRUE))),
