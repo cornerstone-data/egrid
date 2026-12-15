@@ -1304,9 +1304,10 @@ if(params$temporal_res == "annual") {
       "chp_co2",
       "chp_ch4",
       "chp_n2o",
-      "chp_co2e",
-      "generation_nonbaseload")
-  
+      "chp_co2e")
+      # generation_nonbaseload is not summed from months: it is recalculated
+      # below from the annual nonbaseload factor (see issue #31)
+
   ozone_months <- c(5:9)
   
   # sum values to annual level
@@ -1493,14 +1494,18 @@ if(params$temporal_res == "annual") {
       across(contains("perc"), 
                   ~ if_else(.x < 0, 0, .x)), 
            
-     # Nonbaseload factor and generation
-     nonbaseload = if_else(!primary_fuel_type %in% c("GEO", "MWH", "NUC", "PUR", "SUN", "WAT", "WND"), 
+     # Nonbaseload factor and generation, from the annual capacity factor.
+     # Nonbaseload emissions in the region aggregation are annual mass times
+     # this annual factor, so nonbaseload generation must use the same factor.
+     # Summing monthly nonbaseload generation (each month's own factor) gives a
+     # smaller denominator and inflated nonbaseload rates (issue #31).
+     nonbaseload =if_else(!primary_fuel_type %in% c("GEO", "MWH", "NUC", "PUR", "SUN", "WAT", "WND"), 
                            case_when(capfac > 0 & capfac < 0.2 ~ 1,
                                      capfac > 0.8 ~ 0,
                                      capfac == 0 ~ NA_real_,
                                      TRUE ~ (-5/3 * capfac) + 4/3),
                            NA_real_), 
-     generation_nonbaseload_calc = nonbaseload * generation) 
+     generation_nonbaseload = nonbaseload * generation)
   
   # sum total fuel consumption and electric fuel consumption to the plant level
   eia_923_thermal_output_annual <- 
