@@ -68,6 +68,9 @@ eia_923 <- check_file_exists(glue::glue("data/1_production_model/clean_data/eia/
 # load generator file
 generator_file <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/monthly/generator_file_monthly.RDS"))
 
+# load plant operating capacity (from generator_file_create.R), used for capacity factors
+plant_operating_capacity <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/monthly/plant_operating_capacity_monthly.RDS"))
+
 # load unit file
 if (bio_units_to_add_flag) { 
   unit_file <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/monthly/unit_file_monthly.RDS"))
@@ -298,11 +301,16 @@ plant_unit_2 <-
 # create dataframe of number of hours in each year or month
 hours <- capfac_hours("monthly", params$eGRID_year)
 
-plant_gen_2 <- 
-  plant_gen %>% 
-  left_join(hours, by = c(temporal_res_cols)) %>% 
-  mutate(capfac = if_else(generation / (nameplate_capacity * hours) < 0, 0, # some generation values may be negative, set to 0 if so
-                          generation / (nameplate_capacity * hours))) %>% 
+# As in OGE (issue #31), the capacity factor leaves out energy storage capacity and net generation,
+# and counts each generator's capacity only in months when it was operating or generating
+# (see generator_file_create.R). Plants without generator data, or without operating capacity
+# in the period, use their full nameplate capacity. Plants with only storage have no capacity factor.
+plant_gen_2 <-
+  plant_gen %>%
+  left_join(hours, by = c(temporal_res_cols)) %>%
+  left_join(plant_operating_capacity, by = c(temporal_res_cols, "plant_id")) %>%
+  mutate(capfac = calculate_plant_capfac(generation, storage_generation, operating_capacity_mwh,
+                                         nameplate_capacity * hours, storage_only)) %>%
   select(-hours)
 
 # Calculate CH4 emissions N2O emissions  ----------------------------------------
@@ -1304,7 +1312,9 @@ if(params$temporal_res == "annual") {
       "chp_co2",
       "chp_ch4",
       "chp_n2o",
-      "chp_co2e")
+      "chp_co2e",
+      "operating_capacity_mwh", # for the capacity factor (issue #31)
+      "storage_generation")
       # generation_nonbaseload is not summed from months: it is recalculated
       # below from the annual nonbaseload factor (see issue #31)
 
@@ -1352,7 +1362,8 @@ if(params$temporal_res == "annual") {
       unadj_n2o_source = paste_concat(unadj_n2o_source),
       ch4_source = paste_concat(ch4_source),
       n2o_source = paste_concat(n2o_source),
-      biomass_adj_flag = paste_concat(biomass_adj_flag)
+      biomass_adj_flag = paste_concat(biomass_adj_flag),
+      storage_only = all(storage_only %in% TRUE)
     ) %>% 
     ungroup() 
   
@@ -1367,9 +1378,10 @@ if(params$temporal_res == "annual") {
                                      na.rm = TRUE)) %>% 
     ungroup() %>% 
     mutate(
-      # calculate capacity factor
-      capfac = if_else(generation / (nameplate_capacity * hours) < 0, 0, # some generation values may be negative, set to 0 if so
-                       generation / (nameplate_capacity * hours)),
+      # calculate capacity factor, leaving out storage and counting generators only in the 
+      # months they were operating or generating, as in OGE (see plant_gen_2 above; issue #31)
+      capfac = calculate_plant_capfac(generation, storage_generation, operating_capacity_mwh, 
+                                      nameplate_capacity * hours, storage_only),
       
       # Combustion rates 
       # calculate NOx, SO2, CO2, and CO2e combustion output rate
@@ -1564,6 +1576,14 @@ if(params$temporal_res == "annual") {
     left_join(unit_source_heat_input_oz, by = c(temporal_res_cols, "plant_id")) %>% 
     left_join(unit_source_nox_oz, by = c(temporal_res_cols, "plant_id"))
   
+  # capacity factors above 1 point to missing capacity or net generation that is too high;
+  # as in OGE, they are not capped but are listed for review (issue #31)
+  capfac_above_one <- plants_annual_3 %>% filter(capfac > 1)
+  if (nrow(capfac_above_one) > 0) {
+    print(glue::glue("{nrow(capfac_above_one)} plants have an annual capacity factor above 1: ",
+                     "{paste0(capfac_above_one$plant_id, ' (', round(capfac_above_one$capfac, 2), ')', collapse = ', ')}"))
+  }
+
   plant_file_23 <- plants_annual_3
 }
 
