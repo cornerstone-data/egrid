@@ -72,7 +72,7 @@ generator_file <- check_file_exists(glue::glue("data/1_production_model/outputs/
 if (bio_units_to_add_flag) { 
   unit_file <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/monthly/unit_file_monthly.RDS"))
 } else { 
-  unit_file <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/{params$temporal_res}/unit_file_no_bio_added_{params$temporal_res}.RDS"))}
+  unit_file <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/monthly/unit_file_no_bio_added_monthly.RDS"))} # monthly, as in the flag TRUE branch: the plant file aggregates months first
   
 ### Load crosswalks and static tables ----------------------
 
