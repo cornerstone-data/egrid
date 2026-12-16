@@ -1611,17 +1611,109 @@ all_units_6 <-
 
 ## CO2 emissions --------
 
-### Estimate CO2 emissions --------  
+### Fuel-weighted CO2 emission factors --------
 
-co2_emissions <- 
+# Units that burn several fuels get a heat-weighted CO2 emission factor from their EIA-923 fuel
+# mix, rather than the factor of their primary fuel (issue #34). This follows OGE, which estimates
+# emissions by fuel from EIA-923 fuel consumption, and fills gaps in CAMPD CO2 with a fuel-weighted
+# factor from EIA-923 before falling back to the primary fuel. In order of preference:
+#  1) the unit's EIA-923 boiler fuel mix in the month, or else over the year (annual reporters)
+#  2) for units not in CAMPD whose heat input is distributed from EIA-923 prime mover-level data, the fuel mix
+#     of the plant and prime mover in EIA-923 Generation and Fuel in the month, the same data
+#     as their heat input
+#  3) the unit's primary fuel factor
+# OG and OTH in the fuel mix are recoded for units in og_oth_units_to_change_fuel_type.csv, as
+# their primary fuel is (e.g. OG at Burns Harbor is coke oven gas). Fuels without a CO2 factor
+# are left out of the mix. The biomass adjustment in the plant file later removes the CO2 of
+# biomass fuels, so it now removes it from units that were assigned the biomass factor.
+
+co2_ef_by_fuel <-
+  co2_ef %>%
+  filter(!is.na(eia_fuel_code)) %>%
+  distinct(fuel_type = eia_fuel_code, co2_ef)
+
+# recode OG and OTH fuel to each unit's more specific fuel code
+og_oth_fuel_recodes <-
+  og_fuel_types_update %>%
+  distinct(plant_id, unit_id, fuel_type = primary_fuel_type, fuel_code) %>%
+  group_by(plant_id, unit_id, fuel_type) %>%
+  slice_head(n = 1) %>%
+  ungroup()
+
+recode_og_oth_fuel <- function(fuel_mix) {
+  fuel_mix %>%
+    left_join(og_oth_fuel_recodes, by = c("plant_id", "unit_id", "fuel_type")) %>%
+    mutate(fuel_type = coalesce(fuel_code, fuel_type)) %>%
+    select(-fuel_code)
+}
+
+# fuels whose CO2 emissions are considered zero (eGRID2023 Technical Guide, section 3.1.1.1),
+# which have no factor in co2_ch4_n2o_ef.csv
+zero_co2_fuels <- c("H2", "NUC", "PUR", "SUN", "WH", "WAT", "WND", "MWH")
+
+# heat-weighted CO2 emission factor of each group's fuel mix. Groups with a fuel that has no
+# CO2 factor (e.g. SGC) get none, so they keep their primary fuel factor
+calc_weighted_co2_ef <- function(fuel_mix, group_cols) {
+  fuel_mix %>%
+    filter(heat_input > 0) %>%
+    left_join(co2_ef_by_fuel, by = "fuel_type") %>%
+    mutate(co2_ef = if_else(fuel_type %in% zero_co2_fuels, 0, co2_ef)) %>%
+    group_by(pick(all_of(group_cols))) %>%
+    summarize(co2_ef_mix = if_else(any(is.na(co2_ef)), NA_real_,
+                                   sum(heat_input * co2_ef) / sum(heat_input))) %>%
+    ungroup()
+}
+
+# 1) unit-level fuel mix from EIA-923 boiler fuel data
+unit_fuel_mix <-
+  eia_923_boilers %>%
+  select(all_of(temporal_res_cols), plant_id, unit_id = boiler_id, prime_mover, fuel_type, heat_input) %>%
+  recode_og_oth_fuel()
+
+unit_co2_ef_month <-
+  calc_weighted_co2_ef(unit_fuel_mix, c(temporal_res_cols, "plant_id", "unit_id", "prime_mover")) %>%
+  rename(co2_ef_unit_month = co2_ef_mix)
+
+unit_co2_ef_year <-
+  calc_weighted_co2_ef(unit_fuel_mix, c("year", "plant_id", "unit_id", "prime_mover")) %>%
+  rename(co2_ef_unit_year = co2_ef_mix)
+
+# 2) plant and prime mover fuel mix from EIA-923 Generation and Fuel, for units not in CAMPD with prime 
+# mover-level heat input. CAMPD units keep their own primary fuel: e.g. auxiliary oil boilers at coal 
+# plants (Cardinal 2828, Mountaineer 6264) would otherwise get the coal factor of the plant's steam turbines
+pm_fuel_mix <-
   all_units_6 %>%
-  select(all_of(temporal_res_cols), plant_id, unit_id, primary_fuel_type, prime_mover, heat_input, co2_mass) %>%
-  inner_join(co2_ef %>%
-              filter(!is.na(eia_fuel_code)) %>%
-              select(eia_fuel_code, co2_ef), by = c("primary_fuel_type" = "eia_fuel_code")) %>%
-  mutate(co2_mass = heat_input * co2_ef,
+  filter(heat_input_source == "EIA Prime Mover-level Data", source != "EPA") %>%
+  distinct(across(all_of(temporal_res_cols)), plant_id, unit_id, prime_mover) %>%
+  inner_join(eia_923$generation_and_fuel_combined %>%
+               filter(!(plant_id == 54808 & combined_heat_and_power_plant == "N")) %>% # same exclusion as above, for a duplication issue
+               group_by(pick(all_of(temporal_res_cols)), plant_id, prime_mover, fuel_type) %>%
+               summarize(heat_input = sum(tot_mmbtu, na.rm = TRUE)) %>%
+               ungroup(),
+             by = c(temporal_res_cols, "plant_id", "prime_mover"),
+             relationship = "many-to-many") %>%
+  recode_og_oth_fuel()
+
+pm_co2_ef_month <-
+  calc_weighted_co2_ef(pm_fuel_mix, c(temporal_res_cols, "plant_id", "unit_id", "prime_mover")) %>%
+  rename(co2_ef_pm_month = co2_ef_mix)
+
+### Estimate CO2 emissions --------
+
+co2_emissions <-
+  all_units_6 %>%
+  select(all_of(temporal_res_cols), plant_id, unit_id, primary_fuel_type, prime_mover, heat_input, heat_input_source, co2_mass) %>%
+  inner_join(co2_ef_by_fuel, by = c("primary_fuel_type" = "fuel_type")) %>% # 3) primary fuel factor; as before, only units whose primary fuel has a CO2 factor are estimated
+  left_join(unit_co2_ef_month, by = c(temporal_res_cols, "plant_id", "unit_id", "prime_mover")) %>%
+  left_join(unit_co2_ef_year, by = c("year", "plant_id", "unit_id", "prime_mover")) %>%
+  left_join(pm_co2_ef_month, by = c(temporal_res_cols, "plant_id", "unit_id", "prime_mover")) %>%
+  mutate(co2_ef = case_when(!is.na(co2_ef_unit_month) ~ co2_ef_unit_month,
+                            !is.na(co2_ef_unit_year) ~ co2_ef_unit_year,
+                            heat_input_source == "EIA Prime Mover-level Data" & !is.na(co2_ef_pm_month) ~ co2_ef_pm_month,
+                            TRUE ~ co2_ef),
+         co2_mass = heat_input * co2_ef,
          co2_source = "Estimated using emissions factor") %>%
-  select(-c(co2_ef, heat_input, primary_fuel_type)) %>% 
+  select(-c(co2_ef, starts_with("co2_ef_"), heat_input, heat_input_source, primary_fuel_type)) %>%
   filter(!is.na(co2_mass))
 
 ### Update units with estimated CO2 emissions --------
@@ -1771,7 +1863,276 @@ all_units_8 <-
   rows_patch(nox_emissions_factor,
              by = c(temporal_res_cols, "plant_id", "unit_id", "prime_mover"), unmatched = "ignore") %>%
   rows_patch(nox_emissions_heat_input,
-             by = c(temporal_res_cols, "plant_id", "unit_id", "prime_mover"), unmatched = "ignore") 
+             by = c(temporal_res_cols, "plant_id", "unit_id", "prime_mover"), unmatched = "ignore")
+
+
+## SO2 and NOx from secondary fuels --------
+
+# SO2 estimated from unit-level sulfur content, and SO2 and NOx estimated with physical-unit
+# emission factors, use the EIA-923 consumption of each unit's primary fuel at its plant and prime
+# mover, distributed among the units with that primary fuel. Fuel at the plant and prime mover that
+# is no unit's primary fuel (e.g. blast furnace gas and natural gas at Burns Harbor) was not
+# assigned to any unit, so its SO2 and NOx were missing (issue #34). As in OGE, which calculates
+# SO2 and NOx by fuel, we add them here:
+#  a) units with EIA-923 boiler fuel data get the unassigned fuels their boiler reports
+#  b) remaining unassigned fuel at a plant and prime mover without CAMPD units is distributed to
+#     its units by heat input (at plants with CAMPD units, it may belong to a monitored unit)
+# Emissions use the same factor tables and sulfur contents as the primary fuel: physical-unit
+# factors where available, else heat-input factors, with the unit's own sulfur content where
+# reported and its Schedule 8C SO2 removal efficiency where reported. They are only added to estimates from
+# these paths: CAMPD SO2 and NOx, NOx from Schedule 8C rates, and heat-input estimates (which
+# already use the unit's total heat input) are unchanged.
+
+unit_keys <- c(temporal_res_cols, "plant_id", "unit_id", "prime_mover")
+
+# units whose SO2 or NOx were estimated by the paths above
+so2_content_keys <-
+  all_units_4 %>% filter(is.na(so2_mass)) %>% select(all_of(unit_keys)) %>%
+  semi_join(estimated_so2_emissions_content %>% filter(!is.na(so2_mass)), by = unit_keys)
+
+so2_pu_keys <-
+  all_units_5 %>% filter(is.na(so2_mass)) %>% select(all_of(unit_keys)) %>%
+  semi_join(bind_rows(so2_emissions_pu_coal, so2_emissions_pu_noncoal) %>% filter(!is.na(so2_mass)), by = unit_keys)
+
+nox_pu_keys <-
+  nox_emissions_rates %>% filter(is.na(nox_mass)) %>% select(all_of(unit_keys)) %>%
+  semi_join(nox_emissions_factor %>% filter(!is.na(nox_mass)), by = unit_keys)
+
+# each unit's primary fuel as matched to EIA-923 Generation and Fuel above (OG/OTH units use their EIA code)
+units_primary_923 <-
+  units_estimated_fuel %>%
+  distinct(across(all_of(unit_keys)), primary_fuel_type) %>%
+  rows_update(og_fuel_types_update %>% distinct(plant_id, unit_id, primary_fuel_type),
+              by = c("plant_id", "unit_id"), unmatched = "ignore")
+
+assigned_fuels <-
+  units_primary_923 %>%
+  distinct(across(all_of(temporal_res_cols)), plant_id, prime_mover, fuel_type = primary_fuel_type)
+
+unassigned_fuels_pm <-
+  eia_fuel_consum_fuel_type_2 %>%
+  filter(heat_input_923 > 0 | fuel_consum_923 > 0) %>%
+  anti_join(assigned_fuels, by = c(temporal_res_cols, "plant_id", "prime_mover", "fuel_type")) %>%
+  semi_join(assigned_fuels, by = c(temporal_res_cols, "plant_id", "prime_mover")) # plant and prime movers with units
+
+# a) unassigned fuels reported in each unit's EIA-923 boiler fuel data
+secondary_fuels_boilers <-
+  eia_923_boilers %>%
+  mutate(fuel_type = if_else(fuel_type %in% c("MSN", "MSB"), "MSW", fuel_type)) %>%
+  group_by(across(all_of(temporal_res_cols)), plant_id, unit_id = boiler_id, prime_mover, fuel_type) %>%
+  summarize(heat_input = sum(heat_input, na.rm = TRUE),
+            fuel_consum = sum(fuel_consum, na.rm = TRUE)) %>%
+  ungroup() %>%
+  filter(heat_input > 0 | fuel_consum > 0) %>%
+  semi_join(units_primary_923, by = unit_keys) %>%
+  semi_join(unassigned_fuels_pm, by = c(temporal_res_cols, "plant_id", "prime_mover", "fuel_type"))
+
+# b) remaining unassigned fuel, at plant and prime movers without CAMPD units, by heat input
+pm_with_campd <-
+  all_units_8 %>% filter(source == "EPA") %>% distinct(plant_id, prime_mover)
+
+units_heat_pm <-
+  all_units_8 %>%
+  filter(heat_input > 0) %>%
+  select(all_of(unit_keys), heat_input) %>%
+  semi_join(units_primary_923, by = unit_keys) %>%
+  anti_join(pm_with_campd, by = c("plant_id", "prime_mover")) %>%
+  group_by(across(all_of(temporal_res_cols)), plant_id, prime_mover) %>%
+  mutate(prop = heat_input / sum(heat_input)) %>%
+  ungroup() %>%
+  select(-heat_input)
+
+secondary_fuels_distributed <-
+  unassigned_fuels_pm %>%
+  left_join(secondary_fuels_boilers %>%
+              group_by(across(all_of(temporal_res_cols)), plant_id, prime_mover, fuel_type) %>%
+              summarize(heat_boilers = sum(heat_input), consum_boilers = sum(fuel_consum)) %>%
+              ungroup(),
+            by = c(temporal_res_cols, "plant_id", "prime_mover", "fuel_type")) %>%
+  mutate(heat_left = pmax(heat_input_923 - coalesce(heat_boilers, 0), 0),
+         consum_left = pmax(fuel_consum_923 - coalesce(consum_boilers, 0), 0)) %>%
+  filter(heat_left > 0 | consum_left > 0) %>%
+  inner_join(units_heat_pm, by = c(temporal_res_cols, "plant_id", "prime_mover"), relationship = "many-to-many") %>%
+  anti_join(secondary_fuels_boilers %>% distinct(plant_id, unit_id, prime_mover), # units with boiler data are covered by a)
+            by = c("plant_id", "unit_id", "prime_mover")) %>%
+  transmute(across(all_of(unit_keys)), fuel_type,
+            heat_input = heat_left * prop,
+            fuel_consum = consum_left * prop)
+
+# first emission factor per prime mover, boiler firing type and fuel
+first_ef <- function(ef_table, ef_cols) {
+  ef_table %>%
+    select(prime_mover, botfirty, fuel_type = primary_fuel_type, all_of(ef_cols)) %>%
+    filter(!is.na(.data[[ef_cols[1]]])) %>%
+    group_by(prime_mover, botfirty, fuel_type) %>%
+    slice_head(n = 1) %>%
+    ungroup()
+}
+
+so2_ef_pu_by_fuel <- first_ef(emission_factors_so2_pu, c("so2_ef", "so2_flag")) %>% rename(so2_ef_pu = so2_ef, so2_flag_pu = so2_flag)
+so2_ef_hi_by_fuel <- first_ef(emission_factors_so2_heat, c("so2_ef", "so2_flag")) %>% rename(so2_ef_hi = so2_ef, so2_flag_hi = so2_flag)
+nox_ef_pu_by_fuel <- first_ef(emission_factors_nox_pu, "nox_ef") %>% rename(nox_ef_pu = nox_ef)
+nox_ef_hi_by_fuel <- first_ef(emission_factors_nox_hi, "nox_ef") %>% rename(nox_ef_hi = nox_ef)
+
+so2_removal <-
+  schedule_8c %>%
+  group_by(plant_id, unit_id = boiler_id) %>%
+  summarize(so2_removal = max(so2_removal_efficiency_rate_at_annual_operating_factor, na.rm = TRUE)) %>%
+  ungroup() %>%
+  filter(is.finite(so2_removal))
+
+secondary_fuel_emissions <-
+  bind_rows(secondary_fuels_boilers, secondary_fuels_distributed) %>%
+  rename(fuel_type_923 = fuel_type) %>%
+  left_join(og_oth_fuel_recodes %>% rename(fuel_type_923 = fuel_type), # OG/OTH to the unit's more specific code
+            by = c("plant_id", "unit_id", "fuel_type_923")) %>%
+  mutate(fuel_type = coalesce(fuel_code, fuel_type_923)) %>%
+  select(-fuel_code) %>%
+  left_join(all_units_8 %>% distinct(across(all_of(unit_keys)), plant_state, botfirty), by = unit_keys) %>%
+  left_join(so2_ef_pu_by_fuel, by = c("prime_mover", "botfirty", "fuel_type")) %>%
+  left_join(so2_ef_hi_by_fuel, by = c("prime_mover", "botfirty", "fuel_type")) %>%
+  left_join(nox_ef_pu_by_fuel, by = c("prime_mover", "botfirty", "fuel_type")) %>%
+  left_join(nox_ef_hi_by_fuel, by = c("prime_mover", "botfirty", "fuel_type")) %>%
+  # sulfur content: the unit's own, else the state average for coal, else the fuel average
+  left_join(avg_sulfur_content_2 %>%
+              filter(avg_sulfur_content > 0) %>%
+              group_by(across(all_of(temporal_res_cols)), plant_id, unit_id = boiler_id, prime_mover, fuel_type_923 = fuel_type) %>%
+              summarize(sulfur_unit = max(avg_sulfur_content)) %>%
+              ungroup(),
+            by = c(unit_keys, "fuel_type_923")) %>%
+  left_join(default_sulfur_content_coal %>% rename(fuel_type_923 = fuel_type, sulfur_state = avg_sulfur_content),
+            by = c("plant_state", "fuel_type_923")) %>%
+  left_join(avg_sulfur_content_fuel %>% select(fuel_type_923 = fuel_type, sulfur_fuel = avg_sulfur_content),
+            by = "fuel_type_923") %>%
+  left_join(so2_removal, by = c("plant_id", "unit_id")) %>%
+  mutate(sulfur = coalesce(sulfur_unit, if_else(fuel_type_923 %in% coal_fuels, sulfur_state, sulfur_fuel)),
+         so2_mass_add = case_when(!is.na(so2_ef_pu) ~ so2_ef_pu * if_else(so2_flag_pu %in% "S", sulfur, 1) * fuel_consum / 2000,
+                                  !is.na(so2_ef_hi) ~ so2_ef_hi * if_else(so2_flag_hi %in% "S", sulfur, 1) * heat_input / 2000),
+         nox_mass_add = case_when(!is.na(nox_ef_pu) ~ nox_ef_pu * fuel_consum / 2000,
+                                  !is.na(nox_ef_hi) ~ nox_ef_hi * heat_input / 2000))
+
+# SO2 from secondary fuels is reduced by the unit's Schedule 8C SO2 removal efficiency where reported, as in OGE
+secondary_so2 <-
+  secondary_fuel_emissions %>%
+  filter(so2_mass_add > 0) %>%
+  mutate(so2_mass_add = so2_mass_add * (1 - coalesce(so2_removal, 0))) %>%
+  semi_join(bind_rows(so2_content_keys, so2_pu_keys), by = unit_keys) %>%
+  group_by(across(all_of(unit_keys))) %>%
+  summarize(so2_mass_add = sum(so2_mass_add)) %>%
+  ungroup()
+
+secondary_nox <-
+  secondary_fuel_emissions %>%
+  filter(nox_mass_add > 0) %>%
+  semi_join(nox_pu_keys, by = unit_keys) %>%
+  group_by(across(all_of(unit_keys))) %>%
+  summarize(nox_mass_add = sum(nox_mass_add)) %>%
+  ungroup()
+
+print(glue::glue("Secondary fuels: added {round(sum(secondary_so2$so2_mass_add))} tons SO2 to {nrow(distinct(secondary_so2, plant_id, unit_id))} units ",
+                 "and {round(sum(secondary_nox$nox_mass_add))} tons NOx to {nrow(distinct(secondary_nox, plant_id, unit_id))} units."))
+
+# Heat-input estimates (unit total heat input times the primary fuel factor) already count all
+# fuels, but with the primary fuel's factor. Weight the factor by the unit's fuel mix, as for CO2:
+# the unit's EIA-923 boiler fuel mix in the month (else the year), or for non-CAMPD units with
+# prime mover-level heat input the plant and prime mover mix. Mixes with a fuel that has no
+# heat-input factor keep the primary fuel factor. Sulfur contents are the state coal or fuel
+# averages used for the primary fuel.
+fuel_shares <- function(fuel_mix, group_cols) {
+  fuel_mix %>%
+    filter(heat_input > 0) %>%
+    group_by(pick(all_of(group_cols))) %>%
+    mutate(share = heat_input / sum(heat_input)) %>%
+    ungroup() %>%
+    select(all_of(group_cols), fuel_type, share)
+}
+
+unit_heat_shares <-
+  bind_rows(
+    fuel_shares(unit_fuel_mix, unit_keys) %>% mutate(tier = 1),
+    fuel_shares(unit_fuel_mix, c("year", "plant_id", "unit_id", "prime_mover")) %>%
+      inner_join(all_units_8 %>% distinct(across(all_of(unit_keys))), by = c("year", "plant_id", "unit_id", "prime_mover"),
+                 relationship = "many-to-many") %>% mutate(tier = 2),
+    fuel_shares(pm_fuel_mix %>% semi_join(all_units_8 %>% filter(source != "EPA"), by = unit_keys), unit_keys) %>%
+      mutate(tier = 3)) %>%
+  group_by(across(all_of(unit_keys))) %>%
+  filter(tier == min(tier)) %>%
+  ungroup() %>%
+  mutate(fuel_type = if_else(fuel_type %in% c("MSN", "MSB"), "MSW", fuel_type)) %>%
+  group_by(across(all_of(unit_keys)), fuel_type) %>%
+  summarize(share = sum(share)) %>%
+  ungroup()
+
+# The primary fuel's share keeps the treatment of the primary fuel estimate (state coal or fuel
+# average sulfur, no removal). For SO2, other fuels use the unit's own EIA-923 sulfur content where
+# reported and its Schedule 8C SO2 removal efficiency, as for secondary fuels above.
+unit_sulfur_by_fuel <-
+  avg_sulfur_content_2 %>%
+  filter(avg_sulfur_content > 0) %>%
+  group_by(across(all_of(temporal_res_cols)), plant_id, unit_id = boiler_id, prime_mover, fuel_type) %>%
+  summarize(sulfur_unit = max(avg_sulfur_content)) %>%
+  ungroup() %>%
+  recode_og_oth_fuel()
+
+weighted_hi_factor <- function(ef_hi, ef_col, flag_col = NULL) {
+  unit_heat_shares %>%
+    left_join(all_units_8 %>% distinct(across(all_of(unit_keys)), plant_state, botfirty, primary_fuel_type), by = unit_keys) %>%
+    left_join(ef_hi, by = c("prime_mover", "botfirty", "fuel_type")) %>%
+    left_join(default_sulfur_content_coal %>% rename(sulfur_state = avg_sulfur_content), by = c("plant_state", "fuel_type")) %>%
+    left_join(avg_sulfur_content_fuel %>% select(fuel_type, sulfur_fuel = avg_sulfur_content), by = "fuel_type") %>%
+    left_join(unit_sulfur_by_fuel, by = c(unit_keys, "fuel_type")) %>%
+    left_join(so2_removal, by = c("plant_id", "unit_id")) %>%
+    mutate(secondary = fuel_type != primary_fuel_type,
+           sulfur = if_else(fuel_type %in% coal_fuels, sulfur_state, sulfur_fuel),
+           sulfur = if_else(secondary & !is.na(sulfur_unit), sulfur_unit, sulfur),
+           ef = if (is.null(flag_col)) .data[[ef_col]] else
+             .data[[ef_col]] * if_else(.data[[flag_col]] %in% "S", sulfur, 1) * if_else(secondary, 1 - coalesce(so2_removal, 0), 1)) %>%
+    group_by(across(all_of(unit_keys))) %>%
+    filter(n() > 1) %>% # only units with more than one fuel
+    summarize(ef_weighted = if_else(any(is.na(ef)), NA_real_, sum(share * ef))) %>%
+    ungroup() %>%
+    filter(!is.na(ef_weighted))
+}
+
+so2_hi_keys <-
+  all_units_5 %>% filter(is.na(so2_mass)) %>% select(all_of(unit_keys)) %>%
+  anti_join(so2_pu_keys, by = unit_keys) %>%
+  semi_join(bind_rows(so2_emissions_heat_coal, so2_emissions_heat_noncoal) %>% filter(!is.na(so2_mass), so2_mass > 0), by = unit_keys)
+
+nox_hi_keys <-
+  nox_emissions_rates %>% filter(is.na(nox_mass)) %>% select(all_of(unit_keys)) %>%
+  anti_join(nox_pu_keys, by = unit_keys) %>%
+  semi_join(nox_emissions_heat_input %>% filter(!is.na(nox_mass)), by = unit_keys)
+
+so2_hi_weighted <-
+  weighted_hi_factor(so2_ef_hi_by_fuel, "so2_ef_hi", "so2_flag_hi") %>%
+  semi_join(so2_hi_keys, by = unit_keys) %>%
+  inner_join(all_units_8 %>% select(all_of(unit_keys), heat_input), by = unit_keys) %>%
+  transmute(across(all_of(unit_keys)), so2_mass_hi = ef_weighted * heat_input / 2000)
+
+nox_hi_weighted <-
+  weighted_hi_factor(nox_ef_hi_by_fuel, "nox_ef_hi") %>%
+  semi_join(nox_hi_keys, by = unit_keys) %>%
+  inner_join(all_units_8 %>% select(all_of(unit_keys), heat_input), by = unit_keys) %>%
+  transmute(across(all_of(unit_keys)), nox_mass_hi = ef_weighted * heat_input / 2000)
+
+print(glue::glue("Heat-input estimates with fuel-weighted factors: SO2 for {nrow(distinct(so2_hi_weighted, plant_id, unit_id))} units ",
+                 "({round(sum(so2_hi_weighted$so2_mass_hi))} tons, was {round(sum(semi_join(all_units_8, so2_hi_weighted, by = unit_keys)$so2_mass, na.rm = TRUE))}), ",
+                 "NOx for {nrow(distinct(nox_hi_weighted, plant_id, unit_id))} units ",
+                 "({round(sum(nox_hi_weighted$nox_mass_hi))} tons, was {round(sum(semi_join(all_units_8, nox_hi_weighted, by = unit_keys)$nox_mass, na.rm = TRUE))})."))
+
+all_units_8 <-
+  all_units_8 %>%
+  left_join(so2_hi_weighted, by = unit_keys) %>%
+  left_join(nox_hi_weighted, by = unit_keys) %>%
+  mutate(so2_mass = coalesce(so2_mass_hi, so2_mass),
+         nox_mass = coalesce(nox_mass_hi, nox_mass)) %>%
+  select(-so2_mass_hi, -nox_mass_hi) %>%
+  left_join(secondary_so2, by = unit_keys) %>%
+  left_join(secondary_nox, by = unit_keys) %>%
+  mutate(so2_mass = if_else(!is.na(so2_mass_add), so2_mass + so2_mass_add, so2_mass),
+         nox_mass = if_else(!is.na(nox_mass_add), nox_mass + nox_mass_add, nox_mass)) %>%
+  select(-so2_mass_add, -nox_mass_add)
 
 
 ## Geothermal Emissions --------
