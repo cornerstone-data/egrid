@@ -1611,17 +1611,109 @@ all_units_6 <-
 
 ## CO2 emissions --------
 
-### Estimate CO2 emissions --------  
+### Fuel-weighted CO2 emission factors --------
 
-co2_emissions <- 
+# Units that burn several fuels get a heat-weighted CO2 emission factor from their EIA-923 fuel
+# mix, rather than the factor of their primary fuel (issue #34). This follows OGE, which estimates
+# emissions by fuel from EIA-923 fuel consumption, and fills gaps in CAMPD CO2 with a fuel-weighted
+# factor from EIA-923 before falling back to the primary fuel. In order of preference:
+#  1) the unit's EIA-923 boiler fuel mix in the month, or else over the year (annual reporters)
+#  2) for units not in CAMPD whose heat input is distributed from EIA-923 prime mover-level data, the fuel mix
+#     of the plant and prime mover in EIA-923 Generation and Fuel in the month, the same data
+#     as their heat input
+#  3) the unit's primary fuel factor
+# OG and OTH in the fuel mix are recoded for units in og_oth_units_to_change_fuel_type.csv, as
+# their primary fuel is (e.g. OG at Burns Harbor is coke oven gas). Fuels without a CO2 factor
+# are left out of the mix. The biomass adjustment in the plant file later removes the CO2 of
+# biomass fuels, so it now removes it from units that were assigned the biomass factor.
+
+co2_ef_by_fuel <-
+  co2_ef %>%
+  filter(!is.na(eia_fuel_code)) %>%
+  distinct(fuel_type = eia_fuel_code, co2_ef)
+
+# recode OG and OTH fuel to each unit's more specific fuel code
+og_oth_fuel_recodes <-
+  og_fuel_types_update %>%
+  distinct(plant_id, unit_id, fuel_type = primary_fuel_type, fuel_code) %>%
+  group_by(plant_id, unit_id, fuel_type) %>%
+  slice_head(n = 1) %>%
+  ungroup()
+
+recode_og_oth_fuel <- function(fuel_mix) {
+  fuel_mix %>%
+    left_join(og_oth_fuel_recodes, by = c("plant_id", "unit_id", "fuel_type")) %>%
+    mutate(fuel_type = coalesce(fuel_code, fuel_type)) %>%
+    select(-fuel_code)
+}
+
+# fuels whose CO2 emissions are considered zero (eGRID2023 Technical Guide, section 3.1.1.1),
+# which have no factor in co2_ch4_n2o_ef.csv
+zero_co2_fuels <- c("H2", "NUC", "PUR", "SUN", "WH", "WAT", "WND", "MWH")
+
+# heat-weighted CO2 emission factor of each group's fuel mix. Groups with a fuel that has no
+# CO2 factor (e.g. SGC) get none, so they keep their primary fuel factor
+calc_weighted_co2_ef <- function(fuel_mix, group_cols) {
+  fuel_mix %>%
+    filter(heat_input > 0) %>%
+    left_join(co2_ef_by_fuel, by = "fuel_type") %>%
+    mutate(co2_ef = if_else(fuel_type %in% zero_co2_fuels, 0, co2_ef)) %>%
+    group_by(pick(all_of(group_cols))) %>%
+    summarize(co2_ef_mix = if_else(any(is.na(co2_ef)), NA_real_,
+                                   sum(heat_input * co2_ef) / sum(heat_input))) %>%
+    ungroup()
+}
+
+# 1) unit-level fuel mix from EIA-923 boiler fuel data
+unit_fuel_mix <-
+  eia_923_boilers %>%
+  select(all_of(temporal_res_cols), plant_id, unit_id = boiler_id, prime_mover, fuel_type, heat_input) %>%
+  recode_og_oth_fuel()
+
+unit_co2_ef_month <-
+  calc_weighted_co2_ef(unit_fuel_mix, c(temporal_res_cols, "plant_id", "unit_id", "prime_mover")) %>%
+  rename(co2_ef_unit_month = co2_ef_mix)
+
+unit_co2_ef_year <-
+  calc_weighted_co2_ef(unit_fuel_mix, c("year", "plant_id", "unit_id", "prime_mover")) %>%
+  rename(co2_ef_unit_year = co2_ef_mix)
+
+# 2) plant and prime mover fuel mix from EIA-923 Generation and Fuel, for units not in CAMPD with prime 
+# mover-level heat input. CAMPD units keep their own primary fuel: e.g. auxiliary oil boilers at coal 
+# plants (Cardinal 2828, Mountaineer 6264) would otherwise get the coal factor of the plant's steam turbines
+pm_fuel_mix <-
   all_units_6 %>%
-  select(all_of(temporal_res_cols), plant_id, unit_id, primary_fuel_type, prime_mover, heat_input, co2_mass) %>%
-  inner_join(co2_ef %>%
-              filter(!is.na(eia_fuel_code)) %>%
-              select(eia_fuel_code, co2_ef), by = c("primary_fuel_type" = "eia_fuel_code")) %>%
-  mutate(co2_mass = heat_input * co2_ef,
+  filter(heat_input_source == "EIA Prime Mover-level Data", source != "EPA") %>%
+  distinct(across(all_of(temporal_res_cols)), plant_id, unit_id, prime_mover) %>%
+  inner_join(eia_923$generation_and_fuel_combined %>%
+               filter(!(plant_id == 54808 & combined_heat_and_power_plant == "N")) %>% # same exclusion as above, for a duplication issue
+               group_by(pick(all_of(temporal_res_cols)), plant_id, prime_mover, fuel_type) %>%
+               summarize(heat_input = sum(tot_mmbtu, na.rm = TRUE)) %>%
+               ungroup(),
+             by = c(temporal_res_cols, "plant_id", "prime_mover"),
+             relationship = "many-to-many") %>%
+  recode_og_oth_fuel()
+
+pm_co2_ef_month <-
+  calc_weighted_co2_ef(pm_fuel_mix, c(temporal_res_cols, "plant_id", "unit_id", "prime_mover")) %>%
+  rename(co2_ef_pm_month = co2_ef_mix)
+
+### Estimate CO2 emissions --------
+
+co2_emissions <-
+  all_units_6 %>%
+  select(all_of(temporal_res_cols), plant_id, unit_id, primary_fuel_type, prime_mover, heat_input, heat_input_source, co2_mass) %>%
+  inner_join(co2_ef_by_fuel, by = c("primary_fuel_type" = "fuel_type")) %>% # 3) primary fuel factor; as before, only units whose primary fuel has a CO2 factor are estimated
+  left_join(unit_co2_ef_month, by = c(temporal_res_cols, "plant_id", "unit_id", "prime_mover")) %>%
+  left_join(unit_co2_ef_year, by = c("year", "plant_id", "unit_id", "prime_mover")) %>%
+  left_join(pm_co2_ef_month, by = c(temporal_res_cols, "plant_id", "unit_id", "prime_mover")) %>%
+  mutate(co2_ef = case_when(!is.na(co2_ef_unit_month) ~ co2_ef_unit_month,
+                            !is.na(co2_ef_unit_year) ~ co2_ef_unit_year,
+                            heat_input_source == "EIA Prime Mover-level Data" & !is.na(co2_ef_pm_month) ~ co2_ef_pm_month,
+                            TRUE ~ co2_ef),
+         co2_mass = heat_input * co2_ef,
          co2_source = "Estimated using emissions factor") %>%
-  select(-c(co2_ef, heat_input, primary_fuel_type)) %>% 
+  select(-c(co2_ef, starts_with("co2_ef_"), heat_input, heat_input_source, primary_fuel_type)) %>%
   filter(!is.na(co2_mass))
 
 ### Update units with estimated CO2 emissions --------
