@@ -1465,6 +1465,17 @@ default_sulfur_content_coal <-
          fuel_type,
          avg_sulfur_content)
 
+# plant-level sulfur content by fuel, for units whose boiler ID does not match EIA-923 (e.g., blank boiler IDs),
+# used before the state (coal) or national (other fuels) averages, as in OGE
+plant_sulfur_content <- 
+  avg_sulfur_content_2 %>% 
+  filter(avg_sulfur_content > 0) %>% 
+  group_by(plant_id, fuel_type) %>% 
+  summarize(plant_sulfur_content = if_else(sum(fuel_consum, na.rm = TRUE) > 0, 
+                                           sum(fuel_consum * avg_sulfur_content, na.rm = TRUE) / sum(fuel_consum, na.rm = TRUE), 
+                                           mean(avg_sulfur_content, na.rm = TRUE)), 
+            .groups = "drop")
+
 ### creating physical units table for SO2
 
 emission_factors_so2_pu <- 
@@ -1493,6 +1504,9 @@ so2_emissions_pu_coal <-
   inner_join(default_sulfur_content_coal, 
             by = c("plant_state",
                    "primary_fuel_type" = "fuel_type")) %>% 
+  left_join(plant_sulfur_content, by = c("plant_id", "primary_fuel_type" = "fuel_type")) %>% # use the plant's reported sulfur content where available
+  mutate(avg_sulfur_content = coalesce(plant_sulfur_content, avg_sulfur_content)) %>% 
+  select(-plant_sulfur_content) %>% 
   left_join(emission_factors_so2_pu %>% 
               select(prime_mover, primary_fuel_type, botfirty, so2_ef, so2_flag, unit_flag), 
             by = c("prime_mover",
@@ -1517,6 +1531,9 @@ so2_emissions_pu_noncoal <-
   units_estimated_fuel %>% 
   left_join(avg_sulfur_content_fuel %>% select(fuel_type, avg_sulfur_content), 
             by = c("primary_fuel_type" = "fuel_type")) %>% 
+  left_join(plant_sulfur_content, by = c("plant_id", "primary_fuel_type" = "fuel_type")) %>% # use the plant's reported sulfur content where available
+  mutate(avg_sulfur_content = coalesce(plant_sulfur_content, avg_sulfur_content)) %>% 
+  select(-plant_sulfur_content) %>% 
   left_join(emission_factors_so2_pu %>% 
               select(prime_mover, primary_fuel_type, botfirty, so2_ef, so2_flag, unit_flag), 
             by = c("prime_mover",
@@ -1548,6 +1565,9 @@ so2_emissions_heat_coal <-
   left_join(default_sulfur_content_coal, # renaming for consistent naming
             by = c("primary_fuel_type" = "fuel_type",
                    "plant_state")) %>% 
+  left_join(plant_sulfur_content, by = c("plant_id", "primary_fuel_type" = "fuel_type")) %>% # use the plant's reported sulfur content where available
+  mutate(avg_sulfur_content = coalesce(plant_sulfur_content, avg_sulfur_content)) %>% 
+  select(-plant_sulfur_content) %>% 
   left_join(emission_factors_so2_heat %>% 
               select(prime_mover, primary_fuel_type, botfirty, so2_ef, so2_flag, unit_flag), 
             by = c("prime_mover",
@@ -1577,6 +1597,9 @@ so2_emissions_heat_noncoal <-
               by = c(temporal_res_cols, "plant_id", "unit_id", "prime_mover"), unmatched = "ignore") %>% 
   left_join(avg_sulfur_content_fuel %>% select(fuel_type, avg_sulfur_content), # renaming for consistent naming
             by = c("primary_fuel_type" = "fuel_type")) %>%
+  left_join(plant_sulfur_content, by = c("plant_id", "primary_fuel_type" = "fuel_type")) %>% # use the plant's reported sulfur content where available
+  mutate(avg_sulfur_content = coalesce(plant_sulfur_content, avg_sulfur_content)) %>% 
+  select(-plant_sulfur_content) %>% 
   left_join(emission_factors_so2_heat %>% 
               select(prime_mover, primary_fuel_type, botfirty, so2_ef, so2_flag, unit_flag), 
             by = c("prime_mover",
