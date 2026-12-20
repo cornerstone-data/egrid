@@ -23,3 +23,12 @@ Add an entry here whenever this fork's behavior departs from upstream (date, fil
 - 2025 (2026-10-28): the previous-year eGRID for 2025 runs is Cornerstone eGRID 2024 from Zenodo (metric workbook; EPA did not publish eGRID2024) (`function_download_historical_egrid.R`).
 - 2025 (2026-10-28): grid gross loss falls back to the previous year's EIA State Electricity Profiles when the eGRID year is not yet published (`grid_gross_loss_create.R`). The 2025 run uses 2024 GGL until EIA publishes 2025.
 - 2025 (2026-10-28): plant-level lat/lon corrections in `manual_corrections.xlsx` were given a year (2025). Upstream left the year blank, so the `year >= eGRID year` filter dropped them.
+- 2025 (2026-12-20): annual CHP values (`USETHRMO`, `PWRTOHT`, `ELCALLOC`) map EIA plant IDs to EPA plant IDs with `xwalk_oris_epa.csv` before joining EIA-923 fuel, as the CHP emissions adjustment already did (`plant_file_create.R`). Upstream left these blank at CHP plants stored under an EPA ID (2025: SRW Cogen 55120 and Nelson Industrial Steam 50030), even though their emissions were adjusted.
+
+## Known differences from Open Grid Emissions
+
+Differences from [Open Grid Emissions](https://github.com/singularity-energy/open-grid-emissions) (OGE) that are known and not changed for now.
+
+- CHP flag. eGRID flags a plant as CHP if EIA-860, EIA-923 or the previous eGRID year says so (`plant_file_create.R`). OGE flags only plants whose EIA-923 fuel for electricity is less than total fuel. Both adjust the same plants: in 2025 every plant reporting fuel for heat has the EIA-923 CHP flag. The extra eGRID flags (162 in 2025) have an electric allocation factor of 1 and change no emissions. About 168 plants on one of the lists get no flag, because they are in the CHP database only, or have no EIA-923 fuel; none of them reports fuel for heat.
+- CHP database. `chp_database_{year}.csv` is joined with `left_join`, so it only annotates plants already flagged by another source and never adds one. It does not change any 2025 output. OGE does not use it.
+- CHP electric allocation factor. Both use eGRID's formula with 0.8 and 0.75. eGRID calculates it once from each plant's annual totals; OGE calculates it for each subplant, month and fuel, and reports the fuel-weighted average.
