@@ -1536,7 +1536,7 @@ create_summary_gt_table(us_agg)
 
 # Grid Gross Loss File
 
-Grid gross loss (GGL) is taken from Open Grid Emissions (OGE): `results/{year}/grid_gross_loss/grid_gross_loss.csv`, from OGE's data pipeline for the eGRID year. OGE's interconnections are summed to eGRID's regions (Alaska's and Hawaii's grids to Alaska and Hawaii), and GGL is recalculated as ESTLOSS / (TOTDISP - DIRCTUSE), as in OGE's eGRID-format workbook. See `grid_gross_loss_create.R` and the [OGE grid gross loss calculation](https://github.com/singularity-energy/open-grid-emissions/pull/498).
+Grid gross loss (GGL) is taken from Open Grid Emissions (OGE): `results/{year}/grid_gross_loss/grid_gross_loss.csv`, committed here as `static_tables/oge_ggl/grid_gross_loss_{year}.csv`. OGE's interconnections are summed to eGRID's regions (Alaska's and Hawaii's grids to Alaska and Hawaii), and GGL is recalculated as ESTLOSS / (TOTDISP - DIRCTUSE), as in OGE's eGRID-format workbook. See `grid_gross_loss_create.R` and the [OGE grid gross loss calculation](https://github.com/singularity-energy/open-grid-emissions/pull/498).
 
 For the upstream method, which used EIA's State Electricity Profiles, reference the [eGRID Technical Guide](https://www.epa.gov/egrid/egrid-technical-guide).
 

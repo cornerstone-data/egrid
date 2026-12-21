@@ -12,10 +12,12 @@
 ## flows between interconnections. See OGE's `grid_gross_loss.py` and
 ## singularity-energy/open-grid-emissions#498.
 ##
-## Input: OGE's results/{year}/grid_gross_loss/grid_gross_loss.csv. It is read from
-## data/1_production_model/raw_data/oge_ggl/grid_gross_loss_{year}.csv, and copied there
-## from OGE's local data store (OGE_DATA_STORE, default ~/open_grid_emissions_data) if
-## it is not there yet. Run OGE's data pipeline for the eGRID year first.
+## Input: data/1_production_model/static_tables/oge_ggl/grid_gross_loss_{year}.csv,
+## a copy of OGE's results/{year}/grid_gross_loss/grid_gross_loss.csv, committed to this
+## repository so the run does not need OGE. OGE publishes the file with each year's
+## results (https://github.com/singularity-energy/open-grid-emissions). Add the file for
+## each new eGRID year, and record the OGE version it came from in FORK.md.
+### Note: check for updates or changes each data year ###
 ##
 ## OGE's 11 interconnections are summed to eGRID's regions (Alaska and Hawaii each
 ## cover several of OGE's grids), and the columns are filled as OGE's eGRID-format
@@ -56,24 +58,11 @@ if (!exists("params")) {
 
 # Locate OGE's grid gross loss results -----
 
-ggl_folder <- "data/1_production_model/raw_data/oge_ggl"
-ggl_file <- glue::glue("{ggl_folder}/grid_gross_loss_{params$eGRID_year}.csv")
+ggl_file <- glue::glue("data/1_production_model/static_tables/oge_ggl/grid_gross_loss_{params$eGRID_year}.csv")
 
 if (!file.exists(ggl_file)) {
-  # OGE's local data store, as OGE resolves it (an S3 store can't be read here)
-  oge_store <- Sys.getenv("OGE_DATA_STORE")
-  if (oge_store %in% c("", "1") || tolower(oge_store) == "local") {
-    oge_store <- file.path(path.expand("~"), "open_grid_emissions_data")
-  }
-  oge_file <- file.path(oge_store, "results", params$eGRID_year,
-                        "grid_gross_loss", "grid_gross_loss.csv")
-  if (!file.exists(oge_file)) {
-    stop(glue::glue("OGE grid gross loss results for {params$eGRID_year} were not found at {oge_file}. ",
-                    "Run OGE's data pipeline for {params$eGRID_year}, or place its grid_gross_loss.csv at {ggl_file}."))
-  }
-  dir.create(ggl_folder, recursive = TRUE, showWarnings = FALSE)
-  file.copy(oge_file, ggl_file)
-  print(glue::glue("Copied OGE grid gross loss results from {oge_file} to {ggl_file}."))
+  stop(glue::glue("OGE grid gross loss results for {params$eGRID_year} are not in {ggl_file}. ",
+                  "Add OGE's results/{params$eGRID_year}/grid_gross_loss/grid_gross_loss.csv there."))
 }
 
 # Load OGE results -----
