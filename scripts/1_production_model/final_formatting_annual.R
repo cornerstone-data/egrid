@@ -1026,7 +1026,7 @@ if(ggl_file_exists){
                   "REGION"   = "One of the three interconnect power grids in the U.S. (plus Alaska, Hawaii, and the entire U.S.)",
                   "ESTLOSS"  = "Estimated losses (MWh)",
                   "TOTDISP"  = "Total disposition (MWh) without exports",
-                  "DIRCTUSE" = "Direct use (MWh)",
+                  "DIRCTUSE" = "Direct use and customer-sited sales (MWh)",
                   "GGRSLOSS" = "Grid gross loss [Estimated losses/(Total disposition without exports - Direct use)]")
   
   

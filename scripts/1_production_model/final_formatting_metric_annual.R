@@ -1153,8 +1153,8 @@ if(ggl_file_exists){
                   "ESTLOSS2"  = "Estimated losses (GJ)",
                   "TOTDISP"   = "Total disposition (MWh) without exports",
                   "TOTDISP2"  = "Total disposition (GJ) without exports",
-                  "DIRCTUSE"  = "Direct use (MWh)",
-                  "DIRCTUSE2" = "Direct use (GJ)",
+                  "DIRCTUSE"  = "Direct use and customer-sited sales (MWh)",
+                  "DIRCTUSE2" = "Direct use and customer-sited sales (GJ)",
                   "GGRSLOSS"  = "Grid gross loss [Estimated losses/(Total disposition without exports - Direct use)]")
   
   ggl_header <- names(ggl_labels)  # column names
