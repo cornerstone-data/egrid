@@ -88,7 +88,9 @@ epa_vars_to_keep <-
   ) 
 
 epa <- check_file_exists(glue::glue("data/1_production_model/clean_data/epa/{params$eGRID_year}/epa_clean.RDS")) %>%
-       select(all_of(temporal_res_cols), any_of(epa_vars_to_keep)) # keeping only necessary variables
+       select(all_of(temporal_res_cols), any_of(epa_vars_to_keep)) %>% # keeping only necessary variables
+       mutate(plant_name = if_else(plant_id == "50030", "R S Nelson", plant_name), 
+              plant_id = if_else(plant_id == "50030", "1393", plant_id)) # EPA reports R S Nelson (EIA plant 1393) under 50030 (units 1A, 2A) and 1393 (unit 6)
 
 ## EIA ------------
 
