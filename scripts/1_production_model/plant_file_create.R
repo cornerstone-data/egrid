@@ -620,7 +620,7 @@ fuel_dups <-
                    "primary_fuel_type" = "fuel_type")) %>% 
   distinct() %>% 
   group_by(plant_id) %>% 
-  filter(total_fuel_consumption_mmbtu == max(total_fuel_consumption_mmbtu, na.rm = TRUE)) %>% 
+  filter(if (all(is.na(total_fuel_consumption_mmbtu))) TRUE else total_fuel_consumption_mmbtu == max(total_fuel_consumption_mmbtu, na.rm = TRUE)) %>% # keep all candidates when EIA-923 has no fuel for any of them
   ungroup()
 
 # drop dups from fuel_by_plant for easier joining later
@@ -635,6 +635,7 @@ dup_ids_fuel_2 <- fuel_dups$plant_id[which(duplicated(fuel_dups$plant_id))] %>% 
 # take first primary fuel for any remaining duplicates
 fuel_dups_2 <- 
   fuel_dups %>% 
+  arrange(plant_id, primary_fuel_type == "MWH") %>% # storage is not a fuel: prefer a generating source in a tie
   group_by(plant_id) %>% 
   slice(1) %>% # take the first primary fuel listed for any with duplicates (usually duplicates of 0 heat input / fuel consumption)
   select(-heat_input, -nameplate_capacity, -total_fuel_consumption_mmbtu) %>% distinct()
