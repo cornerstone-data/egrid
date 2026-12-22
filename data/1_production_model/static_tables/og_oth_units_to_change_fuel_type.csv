@@ -159,3 +159,6 @@ year,facility_name,plant_id,unit_id,primary_fuel_type,prime_mover,notes,fuel_cod
 2025,Neptune Gas Processing Plant,56139,NPCG,OTH,OT,"OGE updated_oth_energy_source_codes.csv: OG, plant type (refinery) and fuel heat content",OG,
 2025,Chalmette Refining LLC,50626,GEN1,OTH,OT,"OGE updated_oth_energy_source_codes.csv: PC, plant type (refinery) and fuel heat content",PC,
 2025,Kapaia Power Station,56258,CT1,OTH,GT,"OGE updated_oth_energy_source_codes.csv: DFO, fuel heat content; unit already DFO in eGRID unit file, generator ES1 is OTH",DFO,
+2025,US Steel (Edgar Thomson),50732,ETBLR1,BFG,ST,"CAMPD Process Gas; EIA-923 boiler fuel is 93% BFG, 7% OG (issue #7)",BFG,
+2025,US Steel (Edgar Thomson),50732,ETBLR2,BFG,ST,"CAMPD Process Gas; EIA-923 boiler fuel is 93% BFG, 7% OG (issue #7)",BFG,
+2025,US Steel (Edgar Thomson),50732,ETBLR3,BFG,ST,"CAMPD Process Gas; EIA-923 boiler fuel is 93% BFG, 7% OG (issue #7)",BFG,
