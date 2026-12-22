@@ -3392,8 +3392,12 @@ if (params$temporal_res == "annual") {
              ch4_mass > 0 | n2o_mass > 0 | 
              co2e_mass > 0))}
 
-ifelse(nrow(check_plant_emissions_heatinput) == 0, "Status: PASS - All plants with emission values have heat input values.", 
-        glue::glue("Status: NEEDS CHECKED - {nrow(check_plant_emissions_heatinput)} plants that have emissions values are missing heat input."))
+if (params$temporal_res == "annual") {
+  ifelse(nrow(check_plant_emissions_heatinput) == 0, "Status: PASS - All plants with emission values have heat input values.",
+          glue::glue("Status: NEEDS CHECKED - plants that have emissions values are missing heat input: {sum(is.na(check_plant_emissions_heatinput$heat_input))} annual, {sum(is.na(check_plant_emissions_heatinput$heat_input_oz))} ozone season."))
+} else {
+  ifelse(nrow(check_plant_emissions_heatinput) == 0, "Status: PASS - All plants with emission values have heat input values.",
+          glue::glue("Status: NEEDS CHECKED - {nrow(check_plant_emissions_heatinput)} plants that have emissions values are missing heat input."))}
 
 if (params$temporal_res == "annual") { 
   knitr::kable(check_plant_emissions_heatinput %>% 

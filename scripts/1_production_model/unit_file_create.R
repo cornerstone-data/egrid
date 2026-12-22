@@ -2176,15 +2176,16 @@ if(params$temporal_res == "annual") {
       "co2_source", 
       "hg_source")
   
+  # ozone-season values are blank only when the annual value is blank. A unit that did not run in May-September gets 0, not blank.
   all_units_annual <- 
     all_units_11 %>% 
     select(-unit_type, -reporting_frequency, -contains("update"), -hg_controls, -energy_source_1, -id, -source, -nameplate_capacity) %>% # remove unnecessary columns
     group_by(pick(-c(all_of(cols_to_sum), month))) %>% 
     summarize(operating_hours = if_else(all(is.na(operating_hours)), NA_real_, sum(operating_hours, na.rm = TRUE)), 
-              heat_input_oz = if_else(all(is.na(heat_input[month %in% ozone_months])), NA_real_, 
+              heat_input_oz = if_else(all(is.na(heat_input)), NA_real_, 
                                       sum(heat_input[month %in% ozone_months], na.rm = TRUE)),
               heat_input = if_else(all(is.na(heat_input)), NA_real_, sum(heat_input, na.rm = TRUE)), 
-              nox_oz_mass = if_else(all(is.na(nox_mass[month %in% ozone_months])), NA_real_, 
+              nox_oz_mass = if_else(all(is.na(nox_mass)), NA_real_, 
                                     sum(nox_mass[month %in% ozone_months], na.rm = TRUE)),
               nox_mass = if_else(all(is.na(nox_mass)), NA_real_, sum(nox_mass, na.rm = TRUE)), 
               so2_mass = if_else(all(is.na(so2_mass)), NA_real_, sum(so2_mass, na.rm = TRUE)), 
