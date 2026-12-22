@@ -1,0 +1,46 @@
+# Expected departures from Open Grid Emissions
+
+This fork aligns with [Open Grid Emissions](https://github.com/singularity-energy/open-grid-emissions) (OGE) on matching units, generators, plants and regions, and on how gaps in the data are handled for particular facilities. It keeps eGRID's existing estimation methods. Where the two differ for that reason, eGRID and OGE results are expected to differ. This page lists the known cases, including some from pull requests that are still open (marked "open") so that a comparison of the two doesn't treat them as errors.
+
+Each entry gives what eGRID does, what OGE does, the size of the difference in 2025 where it is known, and where it is tracked. Fixes that would need a new method in eGRID go to OGE instead of this fork.
+
+Add an entry when a fix is declined as out of scope or when a known difference is found. Remove it once the two agree.
+
+## Methods eGRID keeps
+
+### Multi-fuel units without measured emissions use the primary fuel's factor
+
+- **eGRID:** when EPA CAMPD doesn't measure a unit's CO2, the unit's total heat input is multiplied by the CO2 factor of its primary fuel. SO2 and NOx use the primary fuel's consumption or factor in the same way. Fuel at a plant/prime mover that is no unit's primary fuel isn't assigned to any unit, so its SO2 and NOx are left out.
+- **OGE:** estimates emissions by fuel from EIA-923 fuel consumption allocated to generators. It fills CEMS CO2 gaps first from the unit's own CEMS data, then with a fuel-weighted factor from EIA-923, and only then with the primary fuel's factor.
+- **Where it matters:** steel plants burning blast furnace gas with natural gas and coke oven gas, and pulp and paper mills burning wood with natural gas. The plant file's biomass adjustment then subtracts each plant's EIA-923 biomass CO2, which makes the error larger at a gas-primary unit that also burns wood.
+- **Size in 2025:** fuel weighting would change CO2 at 1,523 estimated units: −1.34M short tons net and 8.4M gross before adjustments, and −0.30M short tons after the biomass and CHP adjustments. At the 151 plants that would change by more than 1,000 short tons, the total gap between eGRID and OGE unadjusted CO2 is 14.5M short tons. Fuel weighting would cut that to 7.9M. Examples (unadjusted CO2, short tons):
+
+  | Plant | eGRID | With fuel weighting | OGE |
+  |---|---|---|---|
+  | 10245 ArcelorMittal Burns Harbor | 1,052,415 | 2,985,756 | 3,028,449 |
+  | 54995 Indiana Harbor E 5 AC | 4,198,399 | 3,899,897 | 3,899,942 |
+  | 10398 Cleveland Works | 1,621,002 | 1,342,548 | 1,342,547 |
+  | 50192 International Paper Valliant | 1,651,323 | 1,809,850 | 1,809,787 |
+  | 50810 Westrock Hodge | 1,988,238 | 1,780,403 | 1,780,341 |
+  | 61148 Central San Juan | 1,863,292 | 1,581,751 | 1,581,699 |
+  | 61147 Costa Sur | 2,746,648 | 2,909,543 | 2,909,445 |
+
+  For NOx, the total gap at the 137 plants that would change would fall from 26.3k to 19.5k short tons. For SO2, at 159 plants, it would fall from 54.2k to 53.2k.
+- **Related:** after the biomass-units second pass (#38), unit heat input exceeds EIA-923 total fuel by 30–46% at four plants (10017, 10244, 54638, 50472). Fuel at the prime-mover level is spread across CAMPD units and is also counted at the added biomass boilers. A fuel-based estimate, as OGE makes, would avoid this.
+- **Tracked in:** #34 (closed as not planned). PR #44 implemented fuel weighting and was closed without merging; its description has the full analysis, and the branch `2025_P1-issue34-multifuel-co2` is kept.
+
+## Facility data where OGE has a gap
+
+These are cases where eGRID handles a facility or a data gap that OGE does not yet handle. OGE issues are open for each, so the difference should go away once OGE adopts a fix.
+
+| Difference | eGRID | OGE | Tracked in |
+|---|---|---|---|
+| SO2 and NOx that CAMPD leaves blank all year for a unit that ran | Estimated from EIA-923 with eGRID's emission factors (#22 for NOx; #52, open, for SO2) | Left unfilled | [OGE #153](https://github.com/singularity-energy/open-grid-emissions/issues/153) |
+| Units that report steam load but no fuel to CAMPD, such as ADM Decatur 10865 | Heat input filled from EIA-923 (#22) | Treated as complete | [OGE #511](https://github.com/singularity-energy/open-grid-emissions/issues/511) |
+| Boilers whose EIA-860 firing type is blank: Yellowstone Energy 50931 BLR1 and BLR2 | Fluidized bed from the state air permit, about 3,126 short tons SO2 (#47, open) | Standard boiler factor, about 31,270 short tons; the permit caps SO2 at 2,476 | [OGE #178](https://github.com/singularity-energy/open-grid-emissions/issues/178) |
+| Frontera 55098, back on the ERCOT grid since 2023 | Included from 2024 (#25, open) | Excluded as not grid connected in every year | [OGE #513](https://github.com/singularity-energy/open-grid-emissions/issues/513), [PR #515](https://github.com/singularity-energy/open-grid-emissions/pull/515) |
+| Okeechobee 60345 OCEC1A–C and York 55524 units 5 and 6, matched in OGE's manual crosswalk | Included | Removed as "Manual CAMD Excluded" | [OGE #514](https://github.com/singularity-energy/open-grid-emissions/issues/514), [PR #515](https://github.com/singularity-energy/open-grid-emissions/pull/515) |
+
+## Not yet compared
+
+- **Fluidized bed coal SO2.** eGRID uses EIA's fluidized bed factors, which include in-bed sorbent capture, and counts Schedule 8C removal only where EIA's factor isn't used (#49, open). Whether OGE counts in-bed capture once or twice hasn't been checked. [OGE #248](https://github.com/singularity-energy/open-grid-emissions/issues/248) covers its fluidized bed SO2 factors.
