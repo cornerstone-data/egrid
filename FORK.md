@@ -18,6 +18,7 @@ Add an entry here whenever this fork's behavior departs from upstream (date, fil
 
 - Puerto Rico 860m sheets and header row are detected by vintage instead of assumed; a warning is raised when Puerto Rico is absent (`scripts/1_production_model/data_clean_eia.R`).
 - Output metadata links point to this repository rather than USEPA/egrid.
+- 2026-12-10: CO2 that EPA CAMPD leaves blank for a unit's whole month stays blank when daily data are summed, so the unit file estimates it from heat input. Upstream sums it to 0 and labels it EPA/CAPD. Applies to every data year (`data_load_epa.R`, issue #16).
 - 2026-12-11: R S Nelson is one plant under its EIA ID, 1393; EPA's units under 50030 are renumbered to it. Upstream moved 1393 to 50030 and then deleted every 1393 row, losing coal unit 6's emissions. Applies to every data year (`unit_file_create.R`, `xwalk_oris_epa.csv`, issue #17).
 - 2026-12-14: `qa_all.qmd` status messages count the table they check (five checks counted another table), and the positive-NOx, missing-SO2 check skips low-sulfur gases (issue #4).
 - 2025 (2026-10-28): OTH fuel codes from Open Grid Emissions (`updated_oth_energy_source_codes.csv`) adopted for three plants in `og_oth_units_to_change_fuel_type.csv`: Neptune Gas Processing 56139 (OG), Chalmette Refining 50626 (PC), Kapaia 56258 (DFO). OGE's MSB codes for the phosphate plants 54472 and 50474 were not adopted, because their OTH units burn sulfur.
