@@ -1204,7 +1204,16 @@ all_units_3 <-
   mutate(added = !is.na(heat_ratio) & source %in% c("923_boilers", "860_generators") &
                  paste0(plant_id, "_", unit_id) %in% units_not_in_epa_ids,
          heat_input = if_else(added, heat_input * heat_ratio, heat_input)) %>%
-  filter(!(added & heat_ratio == 0)) %>% # remove added units at plants with no remaining heat input
+  filter(!(added & heat_ratio == 0)) # remove added units at plants with no remaining heat input
+
+# keep the ratios, so fuel quantities used for emission factors are limited in the same way (see units_estimated_fuel)
+units_heat_limited <-
+  all_units_3 %>%
+  filter(added) %>%
+  distinct(plant_id, unit_id, prime_mover, heat_ratio)
+
+all_units_3 <-
+  all_units_3 %>%
   select(-added, -heat_ratio)
 
 print(glue::glue("Heat input of EIA units added at plants in EPA: {round(sum(heat_not_in_epa$heat_added * heat_not_in_epa$heat_ratio))} mmBtu, after reducing {sum(heat_not_in_epa$heat_ratio < 1)} of {nrow(heat_not_in_epa)} plants to their remaining EIA-923 heat input."))
@@ -1570,12 +1579,15 @@ prop_manual_corrections <-
   mutate(prop = as.numeric(prop))
 
 units_estimated_fuel <- # df that will be used to calculate SO2 and NOx emissions with distributed heat input and fuel consumption
-  all_units_5 %>% 
-  group_by(pick(all_of(temporal_res_cols)), plant_id, plant_state, prime_mover, primary_fuel_type) %>% 
-  mutate(total_heat_input = sum(heat_input, na.rm = TRUE)) %>% 
-  ungroup() %>% 
-  filter(!is.na(heat_input)) %>%   
-  mutate(prop = if_else(total_heat_input != 0, heat_input / total_heat_input, 0)) %>% # handle divide by 0 by assigning prop of 0 to zero total_heat_input values
+  all_units_5 %>%
+  left_join(units_heat_limited, by = c("plant_id", "unit_id", "prime_mover")) %>%
+  mutate(heat_ratio = coalesce(heat_ratio, 1),
+         heat_input = heat_input / heat_ratio) %>% # undo the limit on added units here, and apply it to their share below, so heat and fuel are limited alike
+  group_by(pick(all_of(temporal_res_cols)), plant_id, plant_state, prime_mover, primary_fuel_type) %>%
+  mutate(total_heat_input = sum(heat_input, na.rm = TRUE)) %>%
+  ungroup() %>%
+  filter(!is.na(heat_input)) %>%
+  mutate(prop = if_else(total_heat_input != 0, heat_ratio * heat_input / total_heat_input, 0)) %>% # handle divide by 0 by assigning prop of 0 to zero total_heat_input values
   select(all_of(temporal_res_cols),
          plant_id, 
          plant_state,
