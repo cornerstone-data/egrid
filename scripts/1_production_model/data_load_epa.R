@@ -120,6 +120,9 @@ cols_to_sum <-
     "nox_rate_lbs_mmbtu",
     "heat_input_mmbtu")
 
+# Units outside the Acid Rain Program and RGGI may not report CO2 to EPA, so a blank means not reported rather than zero
+co2_cols <- c("co2_mass_short_tons", "co2_rate_short_tons_mmbtu")
+
 ozone_months <- c(5:9) # setting ozone months, which are May through September
 
 # process and clean emissions data for all temporal_res conditions
@@ -148,11 +151,36 @@ emissions_groupby_cols <-
 emissions_select_cols <- c(temporal_res_cols, emissions_groupby_cols, cols_to_sum, "reporting_months", "reporting_frequency") # used to drop columns based on temporal_res (i.e. annual = drop "month", "day")
 emissions_groupby_cols <- c(temporal_res_cols, emissions_groupby_cols) # only sum to the specified temporal_res (i.e. monthly = c("year", "month))
 
+# Units that ran during the year but left heat input blank every day. A blank means not reported rather than zero
+heat_not_reported <-
+  emissions_data_r %>%
+  group_by(facility_id, unit_id) %>%
+  filter(any(sum_of_the_operating_time > 0, na.rm = TRUE), all(is.na(heat_input_mmbtu))) %>%
+  summarize(so2_nox_not_reported = all(is.na(so2_mass_short_tons)) & all(is.na(nox_mass_short_tons)), .groups = "drop") %>%
+  mutate(heat_not_reported = TRUE)
+
+# Units that ran during the year but left SO2 blank every day, mostly units in NOx-only programs. Blank means not monitored, so keep it NA to be estimated in the unit file
+so2_not_reported <-
+  emissions_data_r %>%
+  group_by(facility_id, unit_id) %>%
+  filter(any(sum_of_the_operating_time > 0, na.rm = TRUE), all(is.na(so2_mass_short_tons))) %>%
+  distinct(facility_id, unit_id) %>%
+  mutate(so2_not_reported = TRUE)
+
 emissions_data_r_2 <-
   emissions_data_r %>%
   group_by(pick(all_of(emissions_groupby_cols))) %>%
-  mutate(across(all_of(cols_to_sum), ~ sum(.x, na.rm = TRUE), .names = "{.col}")) %>%
+  mutate(across(all_of(setdiff(cols_to_sum, co2_cols)), ~ sum(.x, na.rm = TRUE)),
+         across(all_of(co2_cols), ~ if (all(is.na(.x))) NA_real_ else sum(.x, na.rm = TRUE))) %>% # keep all-blank CO2 as NA so it is estimated in the unit file
   ungroup() %>%
+  # set unreported heat input as NA for all months, along with SO2 and NOx if neither is reported, so they are estimated in the unit file
+  left_join(heat_not_reported, by = c("facility_id", "unit_id")) %>%
+  left_join(so2_not_reported, by = c("facility_id", "unit_id")) %>%
+  mutate(heat_input_mmbtu = if_else(coalesce(heat_not_reported, FALSE), NA_real_, heat_input_mmbtu),
+         across(c(nox_mass_short_tons, nox_rate_lbs_mmbtu),
+                ~ if_else(coalesce(so2_nox_not_reported, FALSE), NA_real_, .x)),
+         across(c(so2_mass_short_tons, so2_rate_lbs_mmbtu),
+                ~ if_else(coalesce(so2_not_reported, FALSE), NA_real_, .x))) %>%
   select(all_of(emissions_select_cols)) %>% # will only keep temporal_res columns specified by params$temporal_res
   distinct()
 

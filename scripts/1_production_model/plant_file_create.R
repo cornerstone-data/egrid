@@ -68,11 +68,14 @@ eia_923 <- check_file_exists(glue::glue("data/1_production_model/clean_data/eia/
 # load generator file
 generator_file <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/monthly/generator_file_monthly.RDS"))
 
+# load plant operating capacity (from generator_file_create.R), used for capacity factors
+plant_operating_capacity <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/monthly/plant_operating_capacity_monthly.RDS"))
+
 # load unit file
 if (bio_units_to_add_flag) { 
   unit_file <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/monthly/unit_file_monthly.RDS"))
 } else { 
-  unit_file <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/{params$temporal_res}/unit_file_no_bio_added_{params$temporal_res}.RDS"))}
+  unit_file <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/monthly/unit_file_no_bio_added_monthly.RDS"))} # monthly, as in the flag TRUE branch: the plant file aggregates months first
   
 ### Load crosswalks and static tables ----------------------
 
@@ -134,23 +137,6 @@ plant_chp_prev_year <- # plant file of previous year
     select(plant_id = orispl, 
            prev_egrid_chp = chpflag) %>% 
     filter(prev_egrid_chp == "Yes")
-
-# EPA CHP database
-### Note: check for updates or changes each data year ###
-
-chp_file_year <- glue::glue("data/1_production_model/static_tables/chp_database_{params$eGRID_year}.csv")
-
-# default to 2024 CHP database if eGRID year CHP database does not exist
-if (!file.exists(chp_file_year)){
-  chp_file <- glue::glue("data/1_production_model/static_tables/chp_database_2024.csv")
-  warning(glue::glue("No CHP database for {params$eGRID_year}. Using {chp_file} instead."))
-} else { 
-  chp_file <- chp_file_year}
-
-chp_database <- 
-  read_csv(chp_file, 
-           col_types = cols_only(`ORIS Code` = "c")) %>% 
-  rename(plant_id = `ORIS Code`)
 
 #### Region crosswalk and tables ------------
 # state and county FIPS codes matched to each state and county name
@@ -298,11 +284,16 @@ plant_unit_2 <-
 # create dataframe of number of hours in each year or month
 hours <- capfac_hours("monthly", params$eGRID_year)
 
-plant_gen_2 <- 
-  plant_gen %>% 
-  left_join(hours, by = c(temporal_res_cols)) %>% 
-  mutate(capfac = if_else(generation / (nameplate_capacity * hours) < 0, 0, # some generation values may be negative, set to 0 if so
-                          generation / (nameplate_capacity * hours))) %>% 
+# As in OGE (issue #31), the capacity factor leaves out energy storage capacity and net generation,
+# and counts each generator's capacity only in months when it was operating or generating
+# (see generator_file_create.R). Plants without generator data, or without operating capacity
+# in the period, use their full nameplate capacity. Plants with only storage have no capacity factor.
+plant_gen_2 <-
+  plant_gen %>%
+  left_join(hours, by = c(temporal_res_cols)) %>%
+  left_join(plant_operating_capacity, by = c(temporal_res_cols, "plant_id")) %>%
+  mutate(capfac = calculate_plant_capfac(generation, storage_generation, operating_capacity_mwh,
+                                         nameplate_capacity * hours, storage_only)) %>%
   select(-hours)
 
 # Calculate CH4 emissions N2O emissions  ----------------------------------------
@@ -620,7 +611,7 @@ fuel_dups <-
                    "primary_fuel_type" = "fuel_type")) %>% 
   distinct() %>% 
   group_by(plant_id) %>% 
-  filter(total_fuel_consumption_mmbtu == max(total_fuel_consumption_mmbtu, na.rm = TRUE)) %>% 
+  filter(if (all(is.na(total_fuel_consumption_mmbtu))) TRUE else total_fuel_consumption_mmbtu == max(total_fuel_consumption_mmbtu, na.rm = TRUE)) %>% # keep all candidates when EIA-923 has no fuel for any of them
   ungroup()
 
 # drop dups from fuel_by_plant for easier joining later
@@ -635,6 +626,7 @@ dup_ids_fuel_2 <- fuel_dups$plant_id[which(duplicated(fuel_dups$plant_id))] %>% 
 # take first primary fuel for any remaining duplicates
 fuel_dups_2 <- 
   fuel_dups %>% 
+  arrange(plant_id, primary_fuel_type == "MWH") %>% # storage is not a fuel: prefer a generating source in a tie
   group_by(plant_id) %>% 
   slice(1) %>% # take the first primary fuel listed for any with duplicates (usually duplicates of 0 heat input / fuel consumption)
   select(-heat_input, -nameplate_capacity, -total_fuel_consumption_mmbtu) %>% distinct()
@@ -1014,7 +1006,7 @@ eia_923_thermal_output <-
             elec_mmbtu = sum(elec_mmbtu, na.rm = TRUE)) %>% 
   ungroup()
 
-chp_plants <- # identify CHP plants from EIA-860, EIA-923, EPA CHP database, and the previous eGRID year data
+chp_plants <- # identify CHP plants from EIA-860, EIA-923, and the previous eGRID year data
   eia_860$combined %>% 
   select(plant_id, eia_860_chp = associated_with_combined_heat_and_power_system) %>% 
   filter(eia_860_chp == "Y") %>% distinct() %>% 
@@ -1022,15 +1014,11 @@ chp_plants <- # identify CHP plants from EIA-860, EIA-923, EPA CHP database, and
               select(plant_id, eia_923_chp = combined_heat_and_power_plant) %>% 
               filter(eia_923_chp == "Y") %>% 
               distinct()) %>% 
-  left_join(chp_database %>% 
-              mutate(chp_database = "Y") %>% 
-              distinct()) %>% 
   full_join(plant_chp_prev_year) %>% 
   mutate(eia_860_chp = if_else(eia_860_chp == "Y" & !is.na(eia_860_chp), 1, 0), 
          eia_923_chp = if_else(eia_923_chp == "Y" & !is.na(eia_923_chp), 1, 0), 
          prev_egrid_chp = if_else(prev_egrid_chp == "Yes" & !is.na(prev_egrid_chp), 1, 0), 
-         chp_database = if_else(chp_database == "Y" & !is.na(chp_database), 1, 0), 
-         total = eia_860_chp + eia_923_chp + chp_database + prev_egrid_chp) %>% 
+         total = eia_860_chp + eia_923_chp + prev_egrid_chp) %>% 
   filter(total > 0)
   
 chp <- 
@@ -1305,11 +1293,19 @@ if(params$temporal_res == "annual") {
       "chp_ch4",
       "chp_n2o",
       "chp_co2e",
-      "generation_nonbaseload")
-  
+      "operating_capacity_mwh", # for the capacity factor (issue #31)
+      "storage_generation")
+      # generation_nonbaseload is not summed from months: it is recalculated
+      # below from the annual nonbaseload factor (see issue #31)
+
   ozone_months <- c(5:9)
   
   # sum values to annual level
+  # ozone-season values are blank when the annual value is blank, or when the plant generated in May-September but has no values for those months.
+  # Otherwise a plant that did not run in May-September gets 0, not blank.
+  oz_missing <- function(x, gen, month) {
+    all(is.na(x)) | (all(is.na(x[month %in% ozone_months])) & sum(gen[month %in% ozone_months], na.rm = TRUE) > 0)
+  }
   plants_annual <- 
     plant_file_23 %>% 
     group_by(year, plant_id, plant_state, num_generators, nameplate_capacity, 
@@ -1319,25 +1315,25 @@ if(params$temporal_res == "annual") {
              primary_fuel_type, primary_fuel_category, coal_flag, combust_flag, ps_flag, chp_flag
              ) %>% 
     summarize(
-      generation_oz = if_else(all(is.na(generation[month %in% ozone_months])), NA_real_, 
+      generation_oz = if_else(all(is.na(generation)), NA_real_, 
                               sum(generation[month %in% ozone_months], na.rm = TRUE)),
-      unadj_heat_input_oz = if_else(all(is.na(unadj_heat_input[month %in% ozone_months])), NA_real_, 
+      unadj_heat_input_oz = if_else(oz_missing(unadj_heat_input, generation, month), NA_real_, 
                                     sum(unadj_heat_input[month %in% ozone_months], na.rm = TRUE)),
-      unadj_combust_heat_input_oz = if_else(all(is.na(unadj_combust_heat_input[month %in% ozone_months])), NA_real_, 
+      unadj_combust_heat_input_oz = if_else(oz_missing(unadj_combust_heat_input, generation, month), NA_real_, 
                                     sum(unadj_combust_heat_input[month %in% ozone_months], na.rm = TRUE)),
-      unadj_nox_oz_mass = if_else(all(is.na(unadj_nox_mass[month %in% ozone_months])), NA_real_, 
+      unadj_nox_oz_mass = if_else(oz_missing(unadj_nox_mass, generation, month), NA_real_, 
                                   sum(unadj_nox_mass[month %in% ozone_months], na.rm = TRUE)),
-      heat_input_oz = if_else(all(is.na(heat_input[month %in% ozone_months])), NA_real_, 
+      heat_input_oz = if_else(oz_missing(heat_input, generation, month), NA_real_, 
                               sum(heat_input[month %in% ozone_months], na.rm = TRUE)),
-      combust_heat_input_oz = if_else(all(is.na(combust_heat_input[month %in% ozone_months])), NA_real_, 
+      combust_heat_input_oz = if_else(oz_missing(combust_heat_input, generation, month), NA_real_, 
                                       sum(combust_heat_input[month %in% ozone_months], na.rm = TRUE)),
-      nox_oz_mass = if_else(all(is.na(nox_mass[month %in% ozone_months])), NA_real_, 
+      nox_oz_mass = if_else(oz_missing(nox_mass, generation, month), NA_real_, 
                             sum(nox_mass[month %in% ozone_months], na.rm = TRUE)),
-      nox_oz_biomass = if_else(all(is.na(nox_biomass[month %in% ozone_months])), NA_real_, 
+      nox_oz_biomass = if_else(oz_missing(nox_biomass, generation, month), NA_real_, 
                             sum(nox_biomass[month %in% ozone_months], na.rm = TRUE)),
-      chp_combust_heat_input_oz = if_else(all(is.na(chp_combust_heat_input[month %in% ozone_months])), NA_real_, 
+      chp_combust_heat_input_oz = if_else(oz_missing(chp_combust_heat_input, generation, month), NA_real_, 
                                           sum(chp_combust_heat_input[month %in% ozone_months], na.rm = TRUE)),
-      chp_nox_oz = if_else(all(is.na(chp_nox[month %in% ozone_months])), NA_real_, 
+      chp_nox_oz = if_else(oz_missing(chp_nox, generation, month), NA_real_, 
                               sum(chp_nox[month %in% ozone_months], na.rm = TRUE)),
       across(all_of(cols_to_sum), 
              ~if_else(all(is.na(.x)), NA_real_, sum(.x, na.rm = TRUE))),
@@ -1351,7 +1347,8 @@ if(params$temporal_res == "annual") {
       unadj_n2o_source = paste_concat(unadj_n2o_source),
       ch4_source = paste_concat(ch4_source),
       n2o_source = paste_concat(n2o_source),
-      biomass_adj_flag = paste_concat(biomass_adj_flag)
+      biomass_adj_flag = paste_concat(biomass_adj_flag),
+      storage_only = all(storage_only %in% TRUE)
     ) %>% 
     ungroup() 
   
@@ -1366,9 +1363,10 @@ if(params$temporal_res == "annual") {
                                      na.rm = TRUE)) %>% 
     ungroup() %>% 
     mutate(
-      # calculate capacity factor
-      capfac = if_else(generation / (nameplate_capacity * hours) < 0, 0, # some generation values may be negative, set to 0 if so
-                       generation / (nameplate_capacity * hours)),
+      # calculate capacity factor, leaving out storage and counting generators only in the 
+      # months they were operating or generating, as in OGE (see plant_gen_2 above; issue #31)
+      capfac = calculate_plant_capfac(generation, storage_generation, operating_capacity_mwh, 
+                                      nameplate_capacity * hours, storage_only),
       
       # Combustion rates 
       # calculate NOx, SO2, CO2, and CO2e combustion output rate
@@ -1493,18 +1491,26 @@ if(params$temporal_res == "annual") {
       across(contains("perc"), 
                   ~ if_else(.x < 0, 0, .x)), 
            
-     # Nonbaseload factor and generation
-     nonbaseload = if_else(!primary_fuel_type %in% c("GEO", "MWH", "NUC", "PUR", "SUN", "WAT", "WND"), 
+     # Nonbaseload factor and generation, from the annual capacity factor.
+     # Nonbaseload emissions in the region aggregation are annual mass times
+     # this annual factor, so nonbaseload generation must use the same factor.
+     # Summing monthly nonbaseload generation (each month's own factor) gives a
+     # smaller denominator and inflated nonbaseload rates (issue #31).
+     nonbaseload =if_else(!primary_fuel_type %in% c("GEO", "MWH", "NUC", "PUR", "SUN", "WAT", "WND"), 
                            case_when(capfac > 0 & capfac < 0.2 ~ 1,
                                      capfac > 0.8 ~ 0,
                                      capfac == 0 ~ NA_real_,
                                      TRUE ~ (-5/3 * capfac) + 4/3),
                            NA_real_), 
-     generation_nonbaseload_calc = nonbaseload * generation) 
+     generation_nonbaseload = nonbaseload * generation)
   
   # sum total fuel consumption and electric fuel consumption to the plant level
-  eia_923_thermal_output_annual <- 
-    eia_923_thermal_output %>% 
+  # map EIA plant IDs to EPA plant IDs as in the CHP calculations above, so that
+  # CHP plants stored under an EPA ID (e.g., SRW Cogen 55120 = EIA 10789) find their fuel
+  eia_923_thermal_output_annual <-
+    eia_923_thermal_output %>%
+    left_join(xwalk_oris_epa %>% filter(!epa_plant_id %in% chp_plants$plant_id), by = c("plant_id" = "eia_plant_id")) %>%
+    mutate(plant_id = if_else(!is.na(epa_plant_id), epa_plant_id, plant_id)) %>%
     group_by(year, plant_id) %>%
     summarize(tot_mmbtu = sum(tot_mmbtu, na.rm = TRUE),
               elec_mmbtu = sum(elec_mmbtu, na.rm = TRUE)) %>% 
@@ -1559,6 +1565,14 @@ if(params$temporal_res == "annual") {
     left_join(unit_source_heat_input_oz, by = c(temporal_res_cols, "plant_id")) %>% 
     left_join(unit_source_nox_oz, by = c(temporal_res_cols, "plant_id"))
   
+  # capacity factors above 1 point to missing capacity or net generation that is too high;
+  # as in OGE, they are not capped but are listed for review (issue #31)
+  capfac_above_one <- plants_annual_3 %>% filter(capfac > 1)
+  if (nrow(capfac_above_one) > 0) {
+    print(glue::glue("{nrow(capfac_above_one)} plants have an annual capacity factor above 1: ",
+                     "{paste0(capfac_above_one$plant_id, ' (', round(capfac_above_one$capfac, 2), ')', collapse = ', ')}"))
+  }
+
   plant_file_23 <- plants_annual_3
 }
 

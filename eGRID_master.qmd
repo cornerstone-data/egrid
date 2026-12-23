@@ -986,8 +986,6 @@ Crosswalks used in this file:
 
 -   `ba_codes.csv`
 
--   `chp_database.csv`
-
 -   `co2_ch4_n2o_ef.csv`
 
 -   `egrid_2022_chp.csv`
