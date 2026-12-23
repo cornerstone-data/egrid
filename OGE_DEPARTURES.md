@@ -58,6 +58,15 @@ These are cases where eGRID handles a facility or a data gap that OGE does not y
 | Anadarko 3006 CAMPD units 7 and 8 (EIA GEN1 and GEN2), which EIA moved from WFEC GenCo 55655 to Anadarko in 2025 | Counted once, at Anadarko | Counted at Anadarko and again as plant 55655 from the 2024 crosswalk: 52,510 MWh and 38,880 t CO2 | [OGE #516](https://github.com/singularity-energy/open-grid-emissions/issues/516) |
 | OTH fuel at sulfuric acid plants Swift Creek 50474 (units E, F) and Simplot Phosphates 54472 (LURGI, MECS): steam from burning sulfur, no CO2 | Coded WH, zero emissions; Simplot keeps 1,260 t from its gas units (#35) | Coded MSB from heat content: about 315,000 t CO2 at Swift Creek and 288,000 t at Simplot. 50473 is also MSB but reports nothing in 2025 | [OGE #518](https://github.com/singularity-energy/open-grid-emissions/issues/518) |
 
+## Facility data where eGRID has a gap
+
+These are cases where OGE handles a facility or a data gap that eGRID's existing method does not. Fixing them in eGRID would need a new method, so they are left as they are.
+
+| Difference | eGRID | OGE | Found in |
+|---|---|---|---|
+| Mountain Peak Power Station 68386 (CO), new in 2025: CAMPD has no data for its six turbines in June–September, while EIA-923 reports 792,078 MMBtu in those months | CAMPD units use CAMPD data only, so heat input is 586,246 MMBtu (CAMPD's three months) | Fills the missing months from EIA-923: 1,378,324 MMBtu | 2025 QA, `qa_all.qmd` ozone-season heat input check |
+| Rumford Cogeneration 10495 (ME), boilers 6 and 7: primary fuel tire-derived fuel (TDF), also burning coal, wood and residual oil; EIA-923 reports their TDF sulfur content as 0 | SO2 is blank for both boilers, as in the published eGRID2024, because the primary fuel's sulfur content is 0 and a fuel-weighted estimate was declined (#34). Boiler CRECV (black liquor) has 204 short tons | Allocates all 12.78 million MMBtu to black liquor on one generator: 306.7 short tons SO2 | 2025 QA, positive NOx with missing SO2 check |
+
 ## Not yet compared
 
 - **Fluidized bed coal SO2.** eGRID uses EIA's fluidized bed factors, which include in-bed sorbent capture, and counts Schedule 8C removal only where EIA's factor isn't used (#49). Whether OGE counts in-bed capture once or twice hasn't been checked. [OGE #248](https://github.com/singularity-energy/open-grid-emissions/issues/248) covers its fluidized bed SO2 factors.
