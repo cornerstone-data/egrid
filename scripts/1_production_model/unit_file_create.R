@@ -90,7 +90,11 @@ epa_vars_to_keep <-
 epa <- check_file_exists(glue::glue("data/1_production_model/clean_data/epa/{params$eGRID_year}/epa_clean.RDS")) %>%
        select(all_of(temporal_res_cols), any_of(epa_vars_to_keep)) %>% # keeping only necessary variables
        mutate(plant_name = if_else(plant_id == "50030", "R S Nelson", plant_name), 
-              plant_id = if_else(plant_id == "50030", "1393", plant_id)) # EPA reports R S Nelson (EIA plant 1393) under 50030 (units 1A, 2A) and 1393 (unit 6)
+              plant_id = if_else(plant_id == "50030", "1393", plant_id)) %>% # EPA reports R S Nelson (EIA plant 1393) under 50030 (units 1A, 2A) and 1393 (unit 6)
+       mutate(bayswater_2 = plant_id == "55699" & unit_id == "2",
+              plant_name = if_else(bayswater_2, "Jamaica Bay Peaking", plant_name),
+              plant_id = if_else(bayswater_2, "56141", plant_id)) %>% # EPA reports Jamaica Bay Peaking (EIA plant 56141, generator 2) as Bayswater 55699 unit 2
+       select(-bayswater_2)
 
 ## EIA ------------
 
@@ -156,11 +160,11 @@ if (bio_units_to_add_flag) {
 ### Note: check for updates or changes each data year ###
 epa_plants_to_delete <- 
   read_csv("data/1_production_model/static_tables/epa_plants_to_delete.csv", 
-            col_types = "ic") %>% 
+            col_types = cols_only(Year = "i", `ORIS Code` = "c", `Last Year` = "i")) %>% 
   janitor::clean_names() %>% 
+  filter(year <= params$eGRID_year, is.na(last_year) | last_year >= params$eGRID_year) %>% # deletions apply from year through last_year (no end if blank)
   select("year",
-         "plant_id" = "oris_code") %>% 
-  filter(year <= params$eGRID_year)
+         "plant_id" = "oris_code")
 
 
 # Emission factors 
@@ -1288,7 +1292,15 @@ hg_flags_to_update <- # boilers that have strategy == "ACI" get mercury controls
 
 ## Updating units with available values ------
 
-controls_manual_corrections <- 
+# boiler firing types missing from EIA-860 but known from other sources (e.g., state permits),
+# used to pick SO2 emission factors (e.g., fluidized bed petroleum coke)
+botfirty_manual_corrections <-
+  manual_corrections %>%
+  filter(column_to_update == "botfirty") %>%
+  select(plant_id, unit_id, "botfirty" = update) %>%
+  distinct()
+
+controls_manual_corrections <-
   manual_corrections %>% 
   filter(column_to_update %in% c("so2_controls", "nox_controls", "hg_controls_flag")) %>% 
   select(plant_id, column_to_update, update) %>% 
@@ -1315,6 +1327,7 @@ all_units_4 <-
              by = c("plant_id", "unit_id"),
              unmatched = "ignore") %>% 
   rows_update(controls_manual_corrections, by = c("plant_id")) %>% # update SO2 controls manually
+  rows_update(botfirty_manual_corrections, by = c("plant_id", "unit_id"), unmatched = "ignore") %>% # update boiler firing types manually
   left_join(num_gens_860, # Adding num_generators variable from 860 boiler generator file
             by = c("plant_id", "unit_id" = "boiler_id")) %>%
   left_join(hg_flags_to_update, # Adding HG flag variable

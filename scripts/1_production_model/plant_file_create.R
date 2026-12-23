@@ -75,7 +75,7 @@ plant_operating_capacity <- check_file_exists(glue::glue("data/1_production_mode
 if (bio_units_to_add_flag) { 
   unit_file <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/monthly/unit_file_monthly.RDS"))
 } else { 
-  unit_file <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/{params$temporal_res}/unit_file_no_bio_added_{params$temporal_res}.RDS"))}
+  unit_file <- check_file_exists(glue::glue("data/1_production_model/outputs/{params$eGRID_year}/monthly/unit_file_no_bio_added_monthly.RDS"))} # monthly, as in the flag TRUE branch: the plant file aggregates months first
   
 ### Load crosswalks and static tables ----------------------
 
@@ -1526,8 +1526,12 @@ if(params$temporal_res == "annual") {
      generation_nonbaseload = nonbaseload * generation)
   
   # sum total fuel consumption and electric fuel consumption to the plant level
-  eia_923_thermal_output_annual <- 
-    eia_923_thermal_output %>% 
+  # map EIA plant IDs to EPA plant IDs as in the CHP calculations above, so that
+  # CHP plants stored under an EPA ID (e.g., SRW Cogen 55120 = EIA 10789) find their fuel
+  eia_923_thermal_output_annual <-
+    eia_923_thermal_output %>%
+    left_join(xwalk_oris_epa %>% filter(!epa_plant_id %in% chp_plants$plant_id), by = c("plant_id" = "eia_plant_id")) %>%
+    mutate(plant_id = if_else(!is.na(epa_plant_id), epa_plant_id, plant_id)) %>%
     group_by(year, plant_id) %>%
     summarize(tot_mmbtu = sum(tot_mmbtu, na.rm = TRUE),
               elec_mmbtu = sum(elec_mmbtu, na.rm = TRUE)) %>% 

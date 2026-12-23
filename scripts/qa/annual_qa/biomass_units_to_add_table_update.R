@@ -37,8 +37,9 @@ if (!exists("params")) {
 
 # plants with negative CO2 for current eGRID year
 plants_negative_co2 <- 
-  read_csv("data/1_production_model/static_tables/qa/check_biomass_units.csv") %>% 
-  mutate(plant_id = as.character(plant_id))
+  read_csv(glue::glue("data/1_production_model/static_tables/qa/check_biomass_units_{params$eGRID_year}.csv")) %>% 
+  mutate(plant_id = as.character(plant_id)) %>% 
+  distinct(plant_id) # the check file has one row per plant and month
 
 # EIA data
 eia_923 <- check_file_exists(glue::glue("data/1_production_model/clean_data/eia/{params$eGRID_year}/eia_923_clean.RDS"))
@@ -66,11 +67,11 @@ eia_923_boiler_bio_plants <-
   eia_923$boiler %>% 
   inner_join(plants_negative_co2 %>% select(plant_id), by = "plant_id") %>% # only include plants with negative CO2
   group_by(plant_id, boiler_id, fuel_type, prime_mover) %>% 
-  summarize(total_fuel_consumption_quantity = sum(total_fuel_consumption_quantity, na.rm = TRUE), 
-            heat_input = sum(mmbtu_per_unit, na.rm = TRUE)) %>% 
+  summarize(heat_input = sum(quantity_of_fuel_consumed * mmbtu_per_unit, na.rm = TRUE), # MMBtu from monthly quantities
+            total_fuel_consumption_quantity = sum(total_fuel_consumption_quantity, na.rm = TRUE)) %>% 
   ungroup() %>% 
   group_by(plant_id, boiler_id, prime_mover) %>% 
-  slice_max(total_fuel_consumption_quantity, with_ties = FALSE) %>% 
+  slice_max(heat_input, with_ties = FALSE) %>% # primary fuel by MMBtu; quantities are in different units across fuels 
   ungroup() %>% 
   mutate(id = paste0(plant_id, "_", boiler_id), 
          id_pm = paste0(plant_id, "_", boiler_id, "_", prime_mover))
