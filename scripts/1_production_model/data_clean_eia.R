@@ -41,6 +41,20 @@ manual_corrections <-
             col_types = c("numeric", "text", "text", "text")) %>% 
   filter(year >= as.numeric(params$eGRID_year))
 
+# EIA-923 plant/prime movers whose generation is also reported under another plant ID
+### Note: check for updates or changes each data year ###
+generation_to_remove <-
+  read_csv("data/1_production_model/static_tables/eia_923_generation_to_remove.csv",
+           col_types = "cccc") %>%
+  filter(year == params$eGRID_year)
+
+# EIA-860 proposed generators that are operating according to other EIA data
+### Note: check for updates or changes each data year ###
+proposed_generators_to_add <-
+  read_csv("data/1_production_model/static_tables/eia_860_proposed_generators_to_add.csv",
+           col_types = "cccc") %>%
+  filter(year == params$eGRID_year)
+
 # Create month mapping from month name to number -----------------
 month_name_map <- # creating map to recode numeric monthly names to values
   c(1:12) %>% 
@@ -127,8 +141,11 @@ dfs_923 <- c(sched_2_3_4_5_m_12_dfs,
                 rename(any_of(rename_cols_923)) %>% # standardizing col names to match other files
                 mutate(across(ends_with("id"), ~ as.character(.x)),
                        across(contains(c("capacity", "generation", "netgen")), ~ as.numeric(.x)),
-                       across(starts_with(c("year")), ~ as.character(.x))) %>% 
-                filter(!if_all(everything(), is.na)))
+                       across(starts_with(c("year")), ~ as.character(.x))) %>%
+                filter(!if_all(everything(), is.na))) %>%
+             purrr::map_at(c("generation_and_fuel_data", "generation_and_fuel_combined"), # removing generation also reported under another plant ID
+                ~ .x %>%
+                  anti_join(generation_to_remove, by = c("plant_id", "prime_mover")))
 
 
 ## Saving 923 Files --------
@@ -165,13 +182,54 @@ generator_dfs <-
 
 epa_clean <- readr::read_rds(glue::glue("data/1_production_model/clean_data/epa/{params$eGRID_year}/epa_clean.RDS")) # need EPA plants to filter 860 proposed file
 
+# Generators that EIA-860 lists as proposed but that generated during the eGRID year, such as test generation:
+# status TS (construction complete, not yet in commercial operation) or V (under construction, more than 50% complete),
+# with EIA-923 generation for their plant and prime mover.
+# Only where the plant has no other generator with that prime mover, since the generation would otherwise belong to existing generators.
+pm_with_generation <-
+  dfs_923$generation_and_fuel_combined %>%
+  filter(!is.na(netgen), netgen != 0) %>%
+  mutate(id_pm = paste0(plant_id, "_", prime_mover)) %>%
+  pull(id_pm) %>%
+  unique()
+
+pm_in_860 <-
+  bind_rows(generator_dfs$operable %>%
+              mutate(across(everything(), as.character)),
+            generator_dfs$retired_and_canceled %>%
+              mutate(across(everything(), as.character)) %>%
+              filter(retirement_year == params$eGRID_year)) %>%
+  mutate(id_pm = paste0(plant_code, "_", prime_mover)) %>%
+  pull(id_pm) %>%
+  unique()
+
+proposed_with_generation <-
+  generator_dfs$proposed %>%
+  mutate(id_pm = paste0(plant_code, "_", prime_mover)) %>%
+  filter(status %in% c("TS", "V"),
+         id_pm %in% pm_with_generation,
+         !id_pm %in% pm_in_860)
+
+print(glue::glue("{nrow(proposed_with_generation)} proposed generators (status TS or V) at {n_distinct(proposed_with_generation$plant_code)} plants have EIA-923 generation and are added to the EIA-860 combined file."))
+
+proposed_ids_to_add <-
+  c(paste0(proposed_with_generation$plant_code, "_", proposed_with_generation$generator_id),
+    paste0(proposed_generators_to_add$plant_id, "_", proposed_generators_to_add$generator_id))
+
+# flag static table entries that no longer match a proposed generator, for example once EIA-860 lists them as operable
+unmatched_proposed <- setdiff(proposed_ids_to_add, paste0(generator_dfs$proposed$plant_code, "_", generator_dfs$proposed$generator_id))
+if (length(unmatched_proposed) > 0) {
+  warning(glue::glue("Not found among EIA-860 proposed generators: {paste(unmatched_proposed, collapse = ', ')}. Check eia_860_proposed_generators_to_add.csv."))
+}
+
 generator_dfs_mod <-
   generator_dfs %>% 
-  purrr::map_at("proposed", # only keeping proposed plants in EPA and removing if already in operable
-                ~ .x %>% 
-                  filter(plant_code %in% epa_clean$plant_id,
-                         !plant_code %in% generator_dfs$operable$plant_code, 
-                         plant_code %in% manual_corrections$plant_id)) %>% 
+  purrr::map_at("proposed", # only keeping proposed plants in EPA and removing if already in operable, or proposed generators with generation
+                ~ .x %>%
+                  filter((plant_code %in% epa_clean$plant_id &
+                            !plant_code %in% generator_dfs$operable$plant_code &
+                            plant_code %in% manual_corrections$plant_id) |
+                           paste0(plant_code, "_", generator_id) %in% proposed_ids_to_add)) %>% 
   purrr::map_at("retired_and_canceled", # retaining only plants retired in eGRID year
                 ~ .x %>% 
                   filter(retirement_year == {params$eGRID_year}))
