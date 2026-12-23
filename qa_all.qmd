@@ -3272,6 +3272,11 @@ if (file.exists(sbrgn_fallback_file)) {
   check_plant_sbrgn_fallbacks <- tibble(plant_id = character(), subregion_source = character(), multi_subregion_area = character(), suggestion_differs = character())
 }
 
+# the plant file writes only the columns of the steps that ran, so add any that are missing
+for (col in c("subregion_source", "multi_subregion_area", "suggestion_differs")) {
+  if (!col %in% names(check_plant_sbrgn_fallbacks)) check_plant_sbrgn_fallbacks[[col]] <- rep(NA_character_, nrow(check_plant_sbrgn_fallbacks))
+}
+
 check_plant_sbrgn_geographic <- 
   check_plant_sbrgn_fallbacks %>% 
   filter(grepl("geographic", subregion_source))
