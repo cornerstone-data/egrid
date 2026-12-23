@@ -48,6 +48,7 @@ These are cases where eGRID handles a facility or a data gap that OGE does not y
 | Frontera 55098, back on the ERCOT grid since 2023 | Included from 2024 (#25, open) | Excluded as not grid connected in every year | [OGE #513](https://github.com/singularity-energy/open-grid-emissions/issues/513), [PR #515](https://github.com/singularity-energy/open-grid-emissions/pull/515) |
 | Okeechobee 60345 OCEC1A–C and York 55524 units 5 and 6, matched in OGE's manual crosswalk | Included | Removed as "Manual CAMD Excluded" | [OGE #514](https://github.com/singularity-energy/open-grid-emissions/issues/514), [PR #515](https://github.com/singularity-energy/open-grid-emissions/pull/515) |
 | Anadarko 3006 CAMPD units 7 and 8 (EIA GEN1 and GEN2), which EIA moved from WFEC GenCo 55655 to Anadarko in 2025 | Counted once, at Anadarko | Counted at Anadarko and again as plant 55655 from the 2024 crosswalk: 52,510 MWh and 38,880 t CO2 | [OGE #516](https://github.com/singularity-energy/open-grid-emissions/issues/516) |
+| OTH fuel at sulfuric acid plants Swift Creek 50474 (units E, F) and Simplot Phosphates 54472 (LURGI, MECS): steam from burning sulfur, no CO2 | Coded WH, zero emissions; Simplot keeps 1,260 t from its gas units (#35, open) | Coded MSB from heat content: about 315,000 t CO2 at Swift Creek and 288,000 t at Simplot. 50473 is also MSB but reports nothing in 2025 | [OGE #518](https://github.com/singularity-energy/open-grid-emissions/issues/518) |
 
 ## Not yet compared
 
