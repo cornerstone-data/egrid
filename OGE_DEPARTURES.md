@@ -36,6 +36,14 @@ Add an entry when a fix is declined as out of scope or when a known difference i
 - **Where it matters:** comparisons by plant ID. In 2025, 25 of the plants in OGE's file and not in eGRID's are EIA plants that eGRID stores under one of 10 EPA IDs. To compare these, map OGE's EIA IDs to eGRID's EPA IDs with `xwalk_oris_epa.csv` first. Matched this way, 24 of the 25 pairs have the same subregion in both models.
 - **West Marinette:** eGRID stores West Marinette 34 (EIA 7799) under West Marinette (EPA 4076), in RFCW. OGE keeps 7799 separate, in MROE, and also puts 4076 in RFCW. EPA's eGRID2023 had 4076 in MROE. It moved to RFCW in eGRID2024, when EIA-860 changed the plant's NERC region from MRO to RFC. Marinette is in Wisconsin Public Service territory, next to Pulliam (MROE), so MROE may be right for both plants. This is unresolved.
 
+### CHP flag and electric allocation
+
+- **CHP flag:** eGRID flags a plant as CHP if EIA-860, EIA-923 or the previous eGRID year says so (`plant_file_create.R`). OGE flags only plants whose EIA-923 fuel for electricity is less than total fuel.
+- **Where it matters:** both adjust the same plants. In 2025 every plant reporting fuel for heat has the EIA-923 CHP flag. The extra eGRID flags (162 in 2025) have an electric allocation factor of 1 and change no emissions. About 43 plants flagged by EIA-860 or the previous eGRID get no flag because they have no EIA-923 fuel; none of them reports fuel for heat.
+- **CHP database:** neither project uses one. eGRID's `chp_database_{year}.csv` is joined with `left_join`, so it never flags a plant. #51 (open) stops reading it.
+- **Electric allocation factor:** both use eGRID's formula with 0.8 and 0.75. eGRID calculates it once from each plant's annual totals; OGE calculates it for each subplant, month and fuel, and reports the fuel-weighted average.
+- **Tracked in:** #46 (open), which moved these notes here from FORK.md.
+
 ## Facility data where OGE has a gap
 
 These are cases where eGRID handles a facility or a data gap that OGE does not yet handle. OGE issues are open for each, so the difference should go away once OGE adopts a fix.
