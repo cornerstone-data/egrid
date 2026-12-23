@@ -1478,12 +1478,16 @@ estimated_so2_emissions_content <-
             by = c("plant_id", "unit_id" = "boiler_id")) %>% 
   mutate(so2_removal_efficiency_rate_at_annual_operating_factor = 
            if_else(is.na(so2_removal_efficiency_rate_at_annual_operating_factor), 0, 
-                   so2_removal_efficiency_rate_at_annual_operating_factor)) %>%  
+                   so2_removal_efficiency_rate_at_annual_operating_factor)) %>%
+  # fluidized bed factors already include in-bed sorbent capture; where SO2 removal is reported,
+  # use the standard factor with the reported removal instead, so the capture is counted once
+  mutate(botfirty_ef = if_else(grepl("FLUIDIZED", botfirty) & so2_removal_efficiency_rate_at_annual_operating_factor > 0,
+                               NA_character_, botfirty)) %>%
   left_join(emission_factors_all %>%
-              select(prime_mover, botfirty, so2_ef, so2_flag, unit_flag, primary_fuel_type) %>% 
+              select(prime_mover, botfirty, so2_ef, so2_flag, unit_flag, primary_fuel_type) %>%
               mutate(botfirty = if_else(botfirty %in% c("null", "N/A"), NA_character_, botfirty)) %>% # fill null or N/A botfirty with NA
-                       distinct(), 
-            by = c("prime_mover", "botfirty", "primary_fuel_type")) %>%
+                       distinct(),
+            by = c("prime_mover", "botfirty_ef" = "botfirty", "primary_fuel_type")) %>%
   mutate(avg_sulfur_content = if_else(so2_flag == "S" & !is.na(so2_flag), avg_sulfur_content, 1), 
          so2_mass = if_else(unit_flag == "PhysicalUnits",
                             (so2_ef * avg_sulfur_content * fuel_consum * (1 - so2_removal_efficiency_rate_at_annual_operating_factor)) / 2000,
@@ -1553,10 +1557,14 @@ estimated_so2_emissions_content_pr <- # estimate SO2 mass for PR coal plants
   summarize(fuel_consum = sum(fuel_consum, na.rm = TRUE), 
             heat_input = sum(heat_input, na.rm = TRUE)) %>% 
   ungroup() %>% 
-  left_join(so2_pr, by = c(temporal_res_cols, "primary_fuel_type" = "fuel_type", "prime_mover")) %>% 
+  left_join(so2_pr, by = c(temporal_res_cols, "primary_fuel_type" = "fuel_type", "prime_mover")) %>%
+  # fluidized bed factors already include in-bed sorbent capture; where SO2 removal is reported,
+  # use the standard factor with the reported removal instead, so the capture is counted once
+  mutate(botfirty_ef = if_else(grepl("FLUIDIZED", botfirty) & coalesce(so2_removal_efficiency_rate_at_annual_operating_factor, 0) > 0,
+                               "null", botfirty)) %>%
   left_join(emission_factors_all %>%
               select(prime_mover, botfirty, so2_ef, so2_flag, unit_flag, primary_fuel_type),
-            by = c("prime_mover", "botfirty", "primary_fuel_type")) %>%
+            by = c("prime_mover", "botfirty_ef" = "botfirty", "primary_fuel_type")) %>%
   mutate(so2_mass = if_else(unit_flag == "PhysicalUnits", 
                             (so2_ef * avg_sulfur_content * fuel_consum * (1 - so2_removal_efficiency_rate_at_annual_operating_factor)) / 2000,
                             (so2_ef * avg_sulfur_content * heat_input * (1 - so2_removal_efficiency_rate_at_annual_operating_factor)) / 2000), 
