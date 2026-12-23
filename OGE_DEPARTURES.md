@@ -26,7 +26,7 @@ Add an entry when a fix is declined as out of scope or when a known difference i
   | 61147 Costa Sur | 2,746,648 | 2,909,543 | 2,909,445 |
 
   For NOx, the total gap at the 137 plants that would change would fall from 26.3k to 19.5k short tons. For SO2, at 159 plants, it would fall from 54.2k to 53.2k.
-- **Related:** after the biomass-units second pass (#38), unit heat input exceeds EIA-923 total fuel by 30–46% at four plants (10017, 10244, 54638, 50472). Fuel at the prime-mover level is spread across CAMPD units and is also counted at the added biomass boilers. A fuel-based estimate, as OGE makes, would avoid this.
+- **Related:** after the biomass-units second pass (#38), unit heat input exceeds EIA-923 total fuel by 30–46% at four plants (10017, 10244, 54638, 50472) and by 8–9% at three more (50900, 50397, 54099). Fuel at the prime-mover level is spread across CAMPD units and is also counted at the added biomass boilers. A fuel-based estimate, as OGE makes, would avoid this.
 - **Tracked in:** #34 (closed as not planned). PR #44 implemented fuel weighting and was closed without merging; its description has the full analysis, and the branch `2025_P1-issue34-multifuel-co2` is kept.
 
 ### Some plants are stored under their EPA plant ID
