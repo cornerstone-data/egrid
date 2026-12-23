@@ -1,0 +1,5 @@
+year,plant_id,prime_mover_923,prime_mover_860,reason
+2025,52176,CT,GT,"C R Wing: EIA-923 reports CT; EIA-860 lists GEN1 and GEN2 as GT"
+2025,55088,ST,CA,"Dearborn Industrial Generation: EIA-923 splits ST1 between ST and CA; EIA-860 lists ST1 as CA"
+2025,57653,CT,GT,"Oregon State University Energy Center: EIA-923 reports CT; EIA-860 lists CTG as GT"
+2025,63365,ST,BT,"Soda Lake 3: EIA-923 reports geothermal generation as ST; EIA-860 lists SL3 as BT (binary cycle)"
