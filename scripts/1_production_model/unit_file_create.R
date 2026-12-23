@@ -88,7 +88,13 @@ epa_vars_to_keep <-
   ) 
 
 epa <- check_file_exists(glue::glue("data/1_production_model/clean_data/epa/{params$eGRID_year}/epa_clean.RDS")) %>%
-       select(all_of(temporal_res_cols), any_of(epa_vars_to_keep)) # keeping only necessary variables
+       select(all_of(temporal_res_cols), any_of(epa_vars_to_keep)) %>% # keeping only necessary variables
+       mutate(plant_name = if_else(plant_id == "50030", "R S Nelson", plant_name), 
+              plant_id = if_else(plant_id == "50030", "1393", plant_id)) %>% # EPA reports R S Nelson (EIA plant 1393) under 50030 (units 1A, 2A) and 1393 (unit 6)
+       mutate(bayswater_2 = plant_id == "55699" & unit_id == "2",
+              plant_name = if_else(bayswater_2, "Jamaica Bay Peaking", plant_name),
+              plant_id = if_else(bayswater_2, "56141", plant_id)) %>% # EPA reports Jamaica Bay Peaking (EIA plant 56141, generator 2) as Bayswater 55699 unit 2
+       select(-bayswater_2)
 
 ## EIA ------------
 
@@ -121,6 +127,7 @@ xwalk_eia_epa <-
                                   EPA_FUEL_TYPE = "c", 
                                   EIA_PLANT_ID = "c", 
                                   EIA_GENERATOR_ID = "c", 
+                                  EIA_BOILER_ID = "c", 
                                   EIA_FUEL_TYPE = "c", 
                                   EIA_UNIT_TYPE = "c")) %>% # define col_types to all be characters
    janitor::clean_names() 
@@ -153,11 +160,11 @@ if (bio_units_to_add_flag) {
 ### Note: check for updates or changes each data year ###
 epa_plants_to_delete <- 
   read_csv("data/1_production_model/static_tables/epa_plants_to_delete.csv", 
-            col_types = "ic") %>% 
+            col_types = cols_only(Year = "i", `ORIS Code` = "c", `Last Year` = "i")) %>% 
   janitor::clean_names() %>% 
+  filter(year <= params$eGRID_year, is.na(last_year) | last_year >= params$eGRID_year) %>% # deletions apply from year through last_year (no end if blank)
   select("year",
-         "plant_id" = "oris_code") %>% 
-  filter(year <= params$eGRID_year)
+         "plant_id" = "oris_code")
 
 
 # Emission factors 
@@ -273,6 +280,7 @@ epa_2 <-
     ### Note: check for updates or changes each data year ###
     unit_id = case_when( 
       !is.na(update) ~ update, # update unit ID from manual_corrections
+      plant_id == "10865" ~ str_replace(unit_id, "^FBC", "CFB"), # ADM Decatur boilers are FBC1-9 in EPA and CFB1-9 in EIA
       TRUE ~ unit_id) 
   )
 
@@ -449,6 +457,122 @@ epa_6 <-
   mutate(id = paste0(plant_id, "_", unit_id, "_", prime_mover))
 
 
+# Identify EIA units that EPA does not monitor at plants in EPA -----------
+
+# EPA monitors only some units at some plants (ex: engines and older turbines are often exempt).
+# The EIA units at these plants are added below if they burn fossil fuel, generated power, and cannot be linked to an EPA unit.
+# An EIA unit is linked to an EPA unit by ID, by the EPA-EIA crosswalk, through its boiler, or (combined cycles) by sharing an EIA unit code with a linked generator.
+
+clean_unit_id <- function(x) str_remove(str_remove_all(str_to_upper(x), "[^A-Z0-9]"), "^0+") # ignore special characters and leading zeroes
+unit_number <- function(x) str_remove(clean_unit_id(x), "^[A-Z]+0*") # also ignore leading letters (ex: CT4 and GT04)
+
+fossil_fuels <-
+  read_csv("data/1_production_model/static_tables/fuel_type_categories.csv",
+           col_types = cols(.default = "c")) %>%
+  select(coal_fuels, oil_fuels, gas_fuels, other_ff) %>%
+  unlist() %>%
+  intersect(combustion_fuels)
+
+# EIA generators and boilers at plants in EPA
+eia_gens_epa_plants <-
+  eia_860$combined %>%
+  filter(plant_id %in% epa_6$plant_id) %>%
+  distinct(plant_id, generator_id, prime_mover, energy_source_1, unit_code) %>%
+  mutate(id = paste0(plant_id, "_", generator_id),
+         gen_key = paste0(plant_id, "_", clean_unit_id(generator_id)),
+         gen_key_number = paste0(plant_id, "_", unit_number(generator_id)))
+
+eia_boil_gen_epa_plants <-
+  eia_860$boiler_generator %>%
+  filter(plant_id %in% epa_6$plant_id) %>%
+  mutate(id_gen = paste0(plant_id, "_", generator_id),
+         boil_key = paste0(plant_id, "_", clean_unit_id(boiler_id)),
+         gen_key = paste0(plant_id, "_", clean_unit_id(generator_id)))
+
+eia_unit_keys <- c(eia_gens_epa_plants$gen_key, eia_boil_gen_epa_plants$boil_key)
+
+# link EPA units to EIA units by ID. The number alone (ex: CT4 and GT04) is used only where no other link exists
+epa_unit_links <-
+  epa_6 %>%
+  group_by(plant_id, unit_id) %>%
+  summarize(ran = any(heat_input > 0, na.rm = TRUE), .groups = "drop") %>%
+  mutate(unit_clean = clean_unit_id(unit_id),
+         key_id = paste0(plant_id, "_", unit_clean),
+         key_number = paste0(plant_id, "_", unit_number(unit_id)))
+
+# link EPA units to EIA units by crosswalk
+epa_xwalk_links <-
+  epa_unit_links %>%
+  inner_join(xwalk_eia_epa %>%
+               filter(eia_plant_id == epa_plant_id) %>%
+               mutate(unit_clean = clean_unit_id(epa_unit_id)) %>%
+               select(plant_id = epa_plant_id, unit_clean, eia_generator_id, eia_boiler_id),
+             by = c("plant_id", "unit_clean"),
+             relationship = "many-to-many") %>%
+  pivot_longer(c(eia_generator_id, eia_boiler_id), values_to = "eia_id", values_drop_na = TRUE) %>%
+  mutate(key = paste0(plant_id, "_", clean_unit_id(eia_id))) %>%
+  filter(key %in% eia_unit_keys) %>%
+  distinct(plant_id, unit_id, key)
+
+epa_unit_links_2 <-
+  epa_unit_links %>%
+  mutate(linked = key_id %in% eia_unit_keys |
+                  paste(plant_id, unit_id) %in% paste(epa_xwalk_links$plant_id, epa_xwalk_links$unit_id),
+         linked_number = !linked & key_number %in% eia_gens_epa_plants$gen_key_number)
+
+# plants where an EPA unit that ran cannot be linked to any EIA unit. We cannot tell which EIA units EPA monitors, so none are added
+### Note: check for updates or changes each data year ###
+epa_plants_unlinked <-
+  epa_unit_links_2 %>%
+  filter(ran, !linked, !linked_number) %>%
+  distinct(plant_id) %>%
+  pull(plant_id) %>%
+  c(., manual_corrections$update[manual_corrections$column_to_update == "plant_id"]) # EPA units at these plants are still under another plant ID at this step
+
+epa_linked_keys <-
+  c(epa_unit_links_2$key_id,
+    epa_xwalk_links$key)
+
+epa_linked_keys <- # add generators fed by linked boilers
+  c(epa_linked_keys,
+    eia_boil_gen_epa_plants$gen_key[eia_boil_gen_epa_plants$boil_key %in% epa_linked_keys])
+
+epa_linked_numbers <- epa_unit_links_2$key_number[epa_unit_links_2$linked_number]
+
+epa_linked_unit_codes <-
+  eia_gens_epa_plants %>%
+  filter(gen_key %in% epa_linked_keys | gen_key_number %in% epa_linked_numbers, !is.na(unit_code)) %>%
+  mutate(id_code = paste0(plant_id, "_", unit_code)) %>%
+  pull(id_code)
+
+gens_not_in_epa <-
+  eia_gens_epa_plants %>%
+  filter(!plant_id %in% epa_plants_unlinked,
+         !gen_key %in% epa_linked_keys,
+         !gen_key_number %in% epa_linked_numbers,
+         !(prime_mover %in% c("CA", "CT", "CS", "ST") & paste0(plant_id, "_", unit_code) %in% epa_linked_unit_codes),
+         energy_source_1 %in% fossil_fuels) %>% # biomass units are added from the biomass table below
+  inner_join(gen_file %>% filter(generation > 0) %>% select(plant_id, generator_id, prime_mover),
+             by = c("plant_id", "generator_id", "prime_mover"))
+
+gens_not_in_epa_ids <- gens_not_in_epa$id
+
+# boilers that feed only these generators
+boilers_not_in_epa_ids <-
+  eia_boil_gen_epa_plants %>%
+  group_by(plant_id, boiler_id) %>%
+  filter(!any(gen_key %in% epa_linked_keys),
+         any(id_gen %in% gens_not_in_epa_ids)) %>%
+  ungroup() %>%
+  mutate(id = paste0(plant_id, "_", boiler_id)) %>%
+  pull(id)
+
+units_not_in_epa_ids <- c(gens_not_in_epa_ids, boilers_not_in_epa_ids)
+
+print(glue::glue("{n_distinct(gens_not_in_epa_ids)} EIA generators that EPA does not monitor identified at {n_distinct(gens_not_in_epa$plant_id)} plants in EPA."))
+print(glue::glue("{length(epa_plants_unlinked)} plants in EPA have units that cannot be linked to EIA and are not checked for missing units: {paste(epa_plants_unlinked, collapse = ', ')}"))
+
+
 # Include EIA units (generators and boilers) -----------
 
 ## EIA boilers ----------
@@ -615,7 +739,7 @@ eia_boilers_to_add <-
   eia_923_boilers_heat %>% 
   mutate(id = paste0(plant_id, "_", boiler_id), 
          id_pm = paste0(plant_id, "_", boiler_id, "_", prime_mover)) %>%
-  filter(!plant_id %in% epa_6$plant_id, # removing boilers that are in plants in EPA
+  filter(!plant_id %in% epa_6$plant_id | id %in% boilers_not_in_epa_ids, # removing boilers that are in plants in EPA, unless EPA does not monitor them
          !plant_id %in% epa_plants_to_delete$plant_id) %>% # removing plants that are in epa_plants_to_delete
   filter(id %in% eia_860_boil_gen_ids | id_pm %in% eia_860_combined_ids) %>%  # keeping only boilers that are in 860, under boiler or unit id
   mutate(heat_input_source = "EIA Unit-level Data") %>% 
@@ -659,7 +783,7 @@ eia_860_generators_to_add <-
   eia_860$combined %>% 
   mutate(id = paste0(plant_id, "_", generator_id),
          id_pm = paste0(plant_id, "_", generator_id, "_", prime_mover)) %>% 
-  filter(!(plant_id %in% epa_6$plant_id & !id_pm %in% renewable_ids), # removing generators from plants in EPA, unless it is a renewable generator
+  filter(!(plant_id %in% epa_6$plant_id & !id_pm %in% renewable_ids & !id %in% gens_not_in_epa_ids), # removing generators from plants in EPA, unless it is a renewable generator or EPA does not monitor it
          !id %in% eia_860_gens_to_remove, 
          !plant_id %in% epa_plants_to_delete$plant_id) %>%  
   select(plant_id, 
@@ -802,7 +926,7 @@ all_units <- # binding all units together, and adding a source column to track r
 
 all_units_2 <- 
   all_units %>% 
-  rows_delete(eia_plants_to_delete, by = "plant_id") %>% 
+  rows_delete(eia_plants_to_delete, by = "plant_id", unmatched = "ignore") %>% # crosswalk plants may have retired
   mutate(across(.cols = c("heat_input", "nox_mass", "so2_mass", "co2_mass"),  
                 .fns = ~ if_else(reporting_frequency == "OS" & month == 4 & .x == 0, 
                                  NA_real_, .x)),
@@ -838,7 +962,8 @@ units_missing_heat_ozone <- # identify ozone units that are missing heat input
 
 units_missing_heat <- 
   rbind(units_missing_heat_unit, 
-        units_missing_heat_ozone)
+        units_missing_heat_ozone) %>%
+  distinct() # ozone reporters with no heat input in any month are in both dataframes
 
 print(glue::glue("{nrow(units_missing_heat %>% 
                         select(plant_id, unit_id, prime_mover) %>% 
@@ -911,13 +1036,9 @@ units_missing_heat_2 <- # creating updated dataframe with remaining missing heat
 
 ### Match units EIA-923 boiler file on plant and boiler id -------
 
-eia_923_boiler_update_heat <- 
-  eia_923_boilers_2 %>%  
-  select(all_of(temporal_res_cols), plant_id, unit_id = boiler_id, prime_mover, fuel_consum, heat_input) %>% 
-  group_by(pick(all_of(temporal_res_cols)), plant_id, unit_id, prime_mover) %>% 
-  slice_max(fuel_consum, n = 1, with_ties = FALSE) %>% 
-  select(-fuel_consum) %>% 
-  distinct() %>% 
+eia_923_boiler_update_heat <- # total heat input of each boiler across all fuels
+  eia_923_boilers_heat %>% 
+  select(all_of(temporal_res_cols), plant_id, unit_id = boiler_id, prime_mover, heat_input) %>% 
   drop_na(heat_input)
 
 units_heat_updated_boiler_matches <- 
@@ -1063,6 +1184,47 @@ all_units_3 <-
   rows_update(filled_heat_inputs,
               by = c(temporal_res_cols, "plant_id", "unit_id", "prime_mover"))
 
+## Limit heat input of units that EPA does not monitor --------
+
+# The heat input of EIA units added at plants in EPA cannot exceed the plant's EIA-923 heat input that is not already in other units.
+# This prevents double counting where EPA units cover more of the plant than we can link.
+
+heat_not_in_epa <-
+  all_units_3 %>%
+  filter(plant_id %in% gens_not_in_epa$plant_id, !primary_fuel_type %in% c("NUC", "GEO", "SUN", "WAT", "WND")) %>%
+  mutate(added = paste0(plant_id, "_", unit_id) %in% units_not_in_epa_ids) %>%
+  group_by(plant_id) %>%
+  summarize(heat_added = sum(heat_input[added], na.rm = TRUE),
+            heat_other = sum(heat_input[!added], na.rm = TRUE)) %>%
+  left_join(eia_923$generation_and_fuel_combined %>%
+              filter(fuel_type %in% combustion_fuels) %>%
+              group_by(plant_id) %>%
+              summarize(heat_eia = sum(tot_mmbtu, na.rm = TRUE)),
+            by = "plant_id") %>%
+  mutate(heat_ratio = if_else(heat_added > 0, (coalesce(heat_eia, 0) - heat_other) / heat_added, 0),
+         heat_ratio = pmin(1, pmax(0, heat_ratio)))
+
+all_units_3 <-
+  all_units_3 %>%
+  left_join(heat_not_in_epa %>% select(plant_id, heat_ratio), by = "plant_id") %>%
+  mutate(added = !is.na(heat_ratio) & source %in% c("923_boilers", "860_generators") &
+                 paste0(plant_id, "_", unit_id) %in% units_not_in_epa_ids,
+         heat_input = if_else(added, heat_input * heat_ratio, heat_input)) %>%
+  filter(!(added & heat_ratio == 0)) # remove added units at plants with no remaining heat input
+
+# keep the ratios, so fuel quantities used for emission factors are limited in the same way (see units_estimated_fuel)
+units_heat_limited <-
+  all_units_3 %>%
+  filter(added) %>%
+  distinct(plant_id, unit_id, prime_mover, heat_ratio)
+
+all_units_3 <-
+  all_units_3 %>%
+  select(-added, -heat_ratio)
+
+print(glue::glue("Heat input of EIA units added at plants in EPA: {round(sum(heat_not_in_epa$heat_added * heat_not_in_epa$heat_ratio))} mmBtu, after reducing {sum(heat_not_in_epa$heat_ratio < 1)} of {nrow(heat_not_in_epa)} plants to their remaining EIA-923 heat input."))
+
+
 
 # Additional updates before emissions ------
 
@@ -1130,7 +1292,15 @@ hg_flags_to_update <- # boilers that have strategy == "ACI" get mercury controls
 
 ## Updating units with available values ------
 
-controls_manual_corrections <- 
+# boiler firing types missing from EIA-860 but known from other sources (e.g., state permits),
+# used to pick SO2 emission factors (e.g., fluidized bed petroleum coke)
+botfirty_manual_corrections <-
+  manual_corrections %>%
+  filter(column_to_update == "botfirty") %>%
+  select(plant_id, unit_id, "botfirty" = update) %>%
+  distinct()
+
+controls_manual_corrections <-
   manual_corrections %>% 
   filter(column_to_update %in% c("so2_controls", "nox_controls", "hg_controls_flag")) %>% 
   select(plant_id, column_to_update, update) %>% 
@@ -1157,6 +1327,7 @@ all_units_4 <-
              by = c("plant_id", "unit_id"),
              unmatched = "ignore") %>% 
   rows_update(controls_manual_corrections, by = c("plant_id")) %>% # update SO2 controls manually
+  rows_update(botfirty_manual_corrections, by = c("plant_id", "unit_id"), unmatched = "ignore") %>% # update boiler firing types manually
   left_join(num_gens_860, # Adding num_generators variable from 860 boiler generator file
             by = c("plant_id", "unit_id" = "boiler_id")) %>%
   left_join(hg_flags_to_update, # Adding HG flag variable
@@ -1307,12 +1478,16 @@ estimated_so2_emissions_content <-
             by = c("plant_id", "unit_id" = "boiler_id")) %>% 
   mutate(so2_removal_efficiency_rate_at_annual_operating_factor = 
            if_else(is.na(so2_removal_efficiency_rate_at_annual_operating_factor), 0, 
-                   so2_removal_efficiency_rate_at_annual_operating_factor)) %>%  
+                   so2_removal_efficiency_rate_at_annual_operating_factor)) %>%
+  # fluidized bed factors already include in-bed sorbent capture; where SO2 removal is reported,
+  # use the standard factor with the reported removal instead, so the capture is counted once
+  mutate(botfirty_ef = if_else(grepl("FLUIDIZED", botfirty) & so2_removal_efficiency_rate_at_annual_operating_factor > 0,
+                               NA_character_, botfirty)) %>%
   left_join(emission_factors_all %>%
-              select(prime_mover, botfirty, so2_ef, so2_flag, unit_flag, primary_fuel_type) %>% 
+              select(prime_mover, botfirty, so2_ef, so2_flag, unit_flag, primary_fuel_type) %>%
               mutate(botfirty = if_else(botfirty %in% c("null", "N/A"), NA_character_, botfirty)) %>% # fill null or N/A botfirty with NA
-                       distinct(), 
-            by = c("prime_mover", "botfirty", "primary_fuel_type")) %>%
+                       distinct(),
+            by = c("prime_mover", "botfirty_ef" = "botfirty", "primary_fuel_type")) %>%
   mutate(avg_sulfur_content = if_else(so2_flag == "S" & !is.na(so2_flag), avg_sulfur_content, 1), 
          so2_mass = if_else(unit_flag == "PhysicalUnits",
                             (so2_ef * avg_sulfur_content * fuel_consum * (1 - so2_removal_efficiency_rate_at_annual_operating_factor)) / 2000,
@@ -1382,10 +1557,14 @@ estimated_so2_emissions_content_pr <- # estimate SO2 mass for PR coal plants
   summarize(fuel_consum = sum(fuel_consum, na.rm = TRUE), 
             heat_input = sum(heat_input, na.rm = TRUE)) %>% 
   ungroup() %>% 
-  left_join(so2_pr, by = c(temporal_res_cols, "primary_fuel_type" = "fuel_type", "prime_mover")) %>% 
+  left_join(so2_pr, by = c(temporal_res_cols, "primary_fuel_type" = "fuel_type", "prime_mover")) %>%
+  # fluidized bed factors already include in-bed sorbent capture; where SO2 removal is reported,
+  # use the standard factor with the reported removal instead, so the capture is counted once
+  mutate(botfirty_ef = if_else(grepl("FLUIDIZED", botfirty) & coalesce(so2_removal_efficiency_rate_at_annual_operating_factor, 0) > 0,
+                               "null", botfirty)) %>%
   left_join(emission_factors_all %>%
               select(prime_mover, botfirty, so2_ef, so2_flag, unit_flag, primary_fuel_type),
-            by = c("prime_mover", "botfirty", "primary_fuel_type")) %>%
+            by = c("prime_mover", "botfirty_ef" = "botfirty", "primary_fuel_type")) %>%
   mutate(so2_mass = if_else(unit_flag == "PhysicalUnits", 
                             (so2_ef * avg_sulfur_content * fuel_consum * (1 - so2_removal_efficiency_rate_at_annual_operating_factor)) / 2000,
                             (so2_ef * avg_sulfur_content * heat_input * (1 - so2_removal_efficiency_rate_at_annual_operating_factor)) / 2000), 
@@ -1423,12 +1602,15 @@ prop_manual_corrections <-
   mutate(prop = as.numeric(prop))
 
 units_estimated_fuel <- # df that will be used to calculate SO2 and NOx emissions with distributed heat input and fuel consumption
-  all_units_5 %>% 
-  group_by(pick(all_of(temporal_res_cols)), plant_id, plant_state, prime_mover, primary_fuel_type) %>% 
-  mutate(total_heat_input = sum(heat_input, na.rm = TRUE)) %>% 
-  ungroup() %>% 
-  filter(!is.na(heat_input)) %>%   
-  mutate(prop = if_else(total_heat_input != 0, heat_input / total_heat_input, 0)) %>% # handle divide by 0 by assigning prop of 0 to zero total_heat_input values
+  all_units_5 %>%
+  left_join(units_heat_limited, by = c("plant_id", "unit_id", "prime_mover")) %>%
+  mutate(heat_ratio = coalesce(heat_ratio, 1),
+         heat_input = heat_input / heat_ratio) %>% # undo the limit on added units here, and apply it to their share below, so heat and fuel are limited alike
+  group_by(pick(all_of(temporal_res_cols)), plant_id, plant_state, prime_mover, primary_fuel_type) %>%
+  mutate(total_heat_input = sum(heat_input, na.rm = TRUE)) %>%
+  ungroup() %>%
+  filter(!is.na(heat_input)) %>%
+  mutate(prop = if_else(total_heat_input != 0, heat_ratio * heat_input / total_heat_input, 0)) %>% # handle divide by 0 by assigning prop of 0 to zero total_heat_input values
   select(all_of(temporal_res_cols),
          plant_id, 
          plant_state,
@@ -1465,6 +1647,17 @@ default_sulfur_content_coal <-
          fuel_type,
          avg_sulfur_content)
 
+# plant-level sulfur content by fuel, for units whose boiler ID does not match EIA-923 (e.g., blank boiler IDs),
+# used before the state (coal) or national (other fuels) averages, as in OGE
+plant_sulfur_content <- 
+  avg_sulfur_content_2 %>% 
+  filter(avg_sulfur_content > 0) %>% 
+  group_by(plant_id, fuel_type) %>% 
+  summarize(plant_sulfur_content = if_else(sum(fuel_consum, na.rm = TRUE) > 0, 
+                                           sum(fuel_consum * avg_sulfur_content, na.rm = TRUE) / sum(fuel_consum, na.rm = TRUE), 
+                                           mean(avg_sulfur_content, na.rm = TRUE)), 
+            .groups = "drop")
+
 ### creating physical units table for SO2
 
 emission_factors_so2_pu <- 
@@ -1493,6 +1686,9 @@ so2_emissions_pu_coal <-
   inner_join(default_sulfur_content_coal, 
             by = c("plant_state",
                    "primary_fuel_type" = "fuel_type")) %>% 
+  left_join(plant_sulfur_content, by = c("plant_id", "primary_fuel_type" = "fuel_type")) %>% # use the plant's reported sulfur content where available
+  mutate(avg_sulfur_content = coalesce(plant_sulfur_content, avg_sulfur_content)) %>% 
+  select(-plant_sulfur_content) %>% 
   left_join(emission_factors_so2_pu %>% 
               select(prime_mover, primary_fuel_type, botfirty, so2_ef, so2_flag, unit_flag), 
             by = c("prime_mover",
@@ -1517,6 +1713,9 @@ so2_emissions_pu_noncoal <-
   units_estimated_fuel %>% 
   left_join(avg_sulfur_content_fuel %>% select(fuel_type, avg_sulfur_content), 
             by = c("primary_fuel_type" = "fuel_type")) %>% 
+  left_join(plant_sulfur_content, by = c("plant_id", "primary_fuel_type" = "fuel_type")) %>% # use the plant's reported sulfur content where available
+  mutate(avg_sulfur_content = coalesce(plant_sulfur_content, avg_sulfur_content)) %>% 
+  select(-plant_sulfur_content) %>% 
   left_join(emission_factors_so2_pu %>% 
               select(prime_mover, primary_fuel_type, botfirty, so2_ef, so2_flag, unit_flag), 
             by = c("prime_mover",
@@ -1548,6 +1747,9 @@ so2_emissions_heat_coal <-
   left_join(default_sulfur_content_coal, # renaming for consistent naming
             by = c("primary_fuel_type" = "fuel_type",
                    "plant_state")) %>% 
+  left_join(plant_sulfur_content, by = c("plant_id", "primary_fuel_type" = "fuel_type")) %>% # use the plant's reported sulfur content where available
+  mutate(avg_sulfur_content = coalesce(plant_sulfur_content, avg_sulfur_content)) %>% 
+  select(-plant_sulfur_content) %>% 
   left_join(emission_factors_so2_heat %>% 
               select(prime_mover, primary_fuel_type, botfirty, so2_ef, so2_flag, unit_flag), 
             by = c("prime_mover",
@@ -1577,6 +1779,9 @@ so2_emissions_heat_noncoal <-
               by = c(temporal_res_cols, "plant_id", "unit_id", "prime_mover"), unmatched = "ignore") %>% 
   left_join(avg_sulfur_content_fuel %>% select(fuel_type, avg_sulfur_content), # renaming for consistent naming
             by = c("primary_fuel_type" = "fuel_type")) %>%
+  left_join(plant_sulfur_content, by = c("plant_id", "primary_fuel_type" = "fuel_type")) %>% # use the plant's reported sulfur content where available
+  mutate(avg_sulfur_content = coalesce(plant_sulfur_content, avg_sulfur_content)) %>% 
+  select(-plant_sulfur_content) %>% 
   left_join(emission_factors_so2_heat %>% 
               select(prime_mover, primary_fuel_type, botfirty, so2_ef, so2_flag, unit_flag), 
             by = c("prime_mover",
@@ -2015,15 +2220,16 @@ if(params$temporal_res == "annual") {
       "co2_source", 
       "hg_source")
   
+  # ozone-season values are blank only when the annual value is blank. A unit that did not run in May-September gets 0, not blank.
   all_units_annual <- 
     all_units_11 %>% 
     select(-unit_type, -reporting_frequency, -contains("update"), -hg_controls, -energy_source_1, -id, -source, -nameplate_capacity) %>% # remove unnecessary columns
     group_by(pick(-c(all_of(cols_to_sum), month))) %>% 
     summarize(operating_hours = if_else(all(is.na(operating_hours)), NA_real_, sum(operating_hours, na.rm = TRUE)), 
-              heat_input_oz = if_else(all(is.na(heat_input[month %in% ozone_months])), NA_real_, 
+              heat_input_oz = if_else(all(is.na(heat_input)), NA_real_, 
                                       sum(heat_input[month %in% ozone_months], na.rm = TRUE)),
               heat_input = if_else(all(is.na(heat_input)), NA_real_, sum(heat_input, na.rm = TRUE)), 
-              nox_oz_mass = if_else(all(is.na(nox_mass[month %in% ozone_months])), NA_real_, 
+              nox_oz_mass = if_else(all(is.na(nox_mass)), NA_real_, 
                                     sum(nox_mass[month %in% ozone_months], na.rm = TRUE)),
               nox_mass = if_else(all(is.na(nox_mass)), NA_real_, sum(nox_mass, na.rm = TRUE)), 
               so2_mass = if_else(all(is.na(so2_mass)), NA_real_, sum(so2_mass, na.rm = TRUE)), 

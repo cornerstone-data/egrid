@@ -106,19 +106,51 @@ capfac_hours <- function(temporal_res, eGRID_year) {
   #' @param eGRID_year Year of data being used/calculated, likely will be the same as params$eGRID_year
   #' @return Dataframe of all date and time combinations 
   
+  is_leap_year <- (as.numeric(eGRID_year) %% 4 == 0 & as.numeric(eGRID_year) %% 100 != 0) |
+    (as.numeric(eGRID_year) %% 400 == 0)
+
   # create dataframe of number of hours in each year or month
-  if (temporal_res == "annual") { 
+  # leap years have 8,784 hours, as in OGE (eGRID previously always used 8,760; issue #31)
+  if (temporal_res == "annual") {
     hours <- data.frame(year = eGRID_year,
-                        hours = 8760)}
-  if (temporal_res == "monthly") { 
-    hours <- 
+                        hours = if (is_leap_year) 8784 else 8760)}
+  if (temporal_res == "monthly") {
+    hours <-
       data.frame(year = eGRID_year,
-                 month = c(1:12), 
+                 month = c(1:12),
                  hours = c(744, 672, 744, 720, 744, 720, 744, 744, 720, 744, 720, 744))
-    if ((as.numeric(eGRID_year) %% 4 == 0 & as.numeric(eGRID_year) %% 100 != 0) | 
-        (as.numeric(eGRID_year) %% 400 == 0)) { 
-      hours <- hours %>% mutate(hours = case_when(month == 2 ~ 696, 
+    if (is_leap_year) {
+      hours <- hours %>% mutate(hours = case_when(month == 2 ~ 696,
                                                   TRUE ~ hours))}} # if it is a leap year, assign hours of 29 days to february
-  
+
   return(hours)
+}
+
+
+calculate_plant_capfac <- function(generation, storage_generation, operating_capacity_mwh,
+                                   full_capacity_mwh, storage_only) {
+
+  #' calculate_plant_capfac
+  #'
+  #' Plant capacity factor, as in OGE (singularity-energy/open-grid-emissions#490; issue #31):
+  #' net generation other than energy storage, divided by the generation at nameplate capacity
+  #' in the months when the plant's generators other than storage were operating or generating.
+  #'
+  #' @param generation Plant net generation (MWh)
+  #' @param storage_generation Net generation of the plant's storage generators (MWh), left out
+  #' @param operating_capacity_mwh Nameplate capacity times hours in the months each non-storage
+  #'   generator was operating or generating (MWh), from generator_file_create.R
+  #' @param full_capacity_mwh Plant nameplate capacity times all hours in the period (MWh), used
+  #'   where operating_capacity_mwh is blank or zero (e.g. plants without generator data)
+  #' @param storage_only TRUE for plants whose generators are all storage, which get no capacity factor
+  #' @return Capacity factor: 0 where net generation is negative, blank where there is no capacity
+  #'   or the plant only has storage
+
+  capacity_mwh <- if_else(!is.na(operating_capacity_mwh) & operating_capacity_mwh > 0,
+                          operating_capacity_mwh,
+                          full_capacity_mwh)
+  capacity_mwh <- if_else(capacity_mwh > 0, capacity_mwh, NA_real_)
+  capfac <- (generation - coalesce(storage_generation, 0)) / capacity_mwh
+  capfac <- if_else(capfac < 0, 0, capfac) # some generation values may be negative, set to 0 if so
+  if_else(storage_only %in% TRUE, NA_real_, capfac)
 }

@@ -1,0 +1,3 @@
+year,plant_id,generator_id,reason
+2025,69414,BSLR2,"Blevins Solar & Storage: status P in EIA-860 2025 but operating since December 2025 in EIA-860M; EIA-923 reports PV generation"
+2025,69414,BSLR3,"Blevins Solar & Storage: status P in EIA-860 2025 but operating since December 2025 in EIA-860M; EIA-923 reports PV generation"

@@ -1151,11 +1151,11 @@ if(ggl_file_exists){
                   "REGION"    = "One of the three interconnect power grids in the U.S. (plus Alaska, Hawaii, and the entire U.S.)",
                   "ESTLOSS"   = "Estimated losses (MWh)",
                   "ESTLOSS2"  = "Estimated losses (GJ)",
-                  "TOTDISP"   = "Total disposition (MWh) without exports",
-                  "TOTDISP2"  = "Total disposition (GJ) without exports",
-                  "DIRCTUSE"  = "Direct use (MWh)",
-                  "DIRCTUSE2" = "Direct use (GJ)",
-                  "GGRSLOSS"  = "Grid gross loss [Estimated losses/(Total disposition without exports - Direct use)]")
+                  "TOTDISP"   = "Net generation plus imports (MWh)",
+                  "TOTDISP2"  = "Net generation plus imports (GJ)",
+                  "DIRCTUSE"  = "Direct use and customer-sited sales (MWh)",
+                  "DIRCTUSE2" = "Direct use and customer-sited sales (GJ)",
+                  "GGRSLOSS"  = "Grid gross loss [Estimated losses/(Net generation plus imports - Direct use)]")
   
   ggl_header <- names(ggl_labels)  # column names
   ggl_desc   <- unname(ggl_labels) # description of column names
