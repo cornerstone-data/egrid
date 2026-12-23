@@ -165,3 +165,6 @@ year,facility_name,plant_id,unit_id,primary_fuel_type,prime_mover,notes,fuel_cod
 2025,Simplot Phosphates,54472,MECS,OTH,ST,"Sulfuric acid plant: steam from burning sulfur, no CO2. WH, not OGE MSB (issue #7)",WH,
 2025,Houston Plant,52065,GEN1,WH,ST,"EIA-923 reports WH; EIA-860 generator is OTH (issue #7)",WH,
 2025,Houston Plant,52065,GEN2,WH,ST,"EIA-923 reports WH; EIA-860 generator is OTH (issue #7)",WH,
+2025,US Steel (Edgar Thomson),50732,ETBLR1,BFG,ST,"CAMPD Process Gas; EIA-923 boiler fuel is 93% BFG, 7% OG (issue #7)",BFG,
+2025,US Steel (Edgar Thomson),50732,ETBLR2,BFG,ST,"CAMPD Process Gas; EIA-923 boiler fuel is 93% BFG, 7% OG (issue #7)",BFG,
+2025,US Steel (Edgar Thomson),50732,ETBLR3,BFG,ST,"CAMPD Process Gas; EIA-923 boiler fuel is 93% BFG, 7% OG (issue #7)",BFG,
