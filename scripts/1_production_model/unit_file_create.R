@@ -1288,7 +1288,15 @@ hg_flags_to_update <- # boilers that have strategy == "ACI" get mercury controls
 
 ## Updating units with available values ------
 
-controls_manual_corrections <- 
+# boiler firing types missing from EIA-860 but known from other sources (e.g., state permits),
+# used to pick SO2 emission factors (e.g., fluidized bed petroleum coke)
+botfirty_manual_corrections <-
+  manual_corrections %>%
+  filter(column_to_update == "botfirty") %>%
+  select(plant_id, unit_id, "botfirty" = update) %>%
+  distinct()
+
+controls_manual_corrections <-
   manual_corrections %>% 
   filter(column_to_update %in% c("so2_controls", "nox_controls", "hg_controls_flag")) %>% 
   select(plant_id, column_to_update, update) %>% 
@@ -1315,6 +1323,7 @@ all_units_4 <-
              by = c("plant_id", "unit_id"),
              unmatched = "ignore") %>% 
   rows_update(controls_manual_corrections, by = c("plant_id")) %>% # update SO2 controls manually
+  rows_update(botfirty_manual_corrections, by = c("plant_id", "unit_id"), unmatched = "ignore") %>% # update boiler firing types manually
   left_join(num_gens_860, # Adding num_generators variable from 860 boiler generator file
             by = c("plant_id", "unit_id" = "boiler_id")) %>%
   left_join(hg_flags_to_update, # Adding HG flag variable
