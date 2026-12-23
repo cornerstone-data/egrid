@@ -79,7 +79,9 @@ eia_860_combined <- eia_860$combined %>%
                            nameplate_capacity,
                            planned_retirement_year,
                            retirement_year,
-                           operating_year)
+                           retirement_month, # used for plant capacity factors, not in the generator file
+                           operating_year,
+                           operating_month) # used for plant capacity factors, not in the generator file
 
 # Load crosswalks and static tables -------------------------
 
@@ -552,6 +554,48 @@ generators_edits_monthly <-
   left_join(eia_860_boiler_count) %>% 
   rows_update(epa, by = c("plant_id"), unmatched = "ignore") %>% 
   rows_delete(epa_plants_to_delete, by = c("plant_id"), unmatched = "ignore")
+
+# Plant operating capacity for plant capacity factors -----------
+
+# The plant capacity factor (plant_file_create.R) divides net generation by the generation at
+# nameplate capacity in the months when each generator was operating, as in OGE
+# (singularity-energy/open-grid-emissions#490; issue #31):
+#  - a generator counts in a month if its EIA-860 dates cover the month (operable, or retired
+#    in the eGRID year, with an operating date on or before the month and a retirement date
+#    on or after it), or if it generated in the month, even before its commercial operation
+#    date (e.g. generators still testing). A generator that starts or retires during a month
+#    counts for the whole month, since EIA-860 dates are by month.
+#  - energy storage generators, including pumped storage, are left out, and so is their net
+#    generation, which is mostly charging losses. Otherwise storage capacity makes a plant's
+#    other generators look idle.
+
+storage_prime_movers <- c("BA", "CE", "ES", "FW", "PS") # battery, compressed air, other storage, flywheel, pumped storage
+operating_statuses <- c("OP", "SB", "OS", "OA", "RE") # operable statuses, and retired (in the eGRID year)
+
+plant_operating_capacity_monthly <-
+  generators_edits_monthly %>%
+  tidyr::drop_na(plant_id, generator_id) %>%
+  left_join(hours, by = temporal_res_cols) %>%
+  mutate(across(c(operating_year, operating_month, retirement_year, retirement_month), as.numeric),
+         data_year = as.numeric(params$eGRID_year),
+         # operating on or before the end of the month (blank dates count as operating)
+         started = is.na(operating_year) | operating_year < data_year |
+                   (operating_year == data_year & (is.na(operating_month) | operating_month <= month)),
+         # retired generators count until their retirement month (planned retirements are not used)
+         not_retired = status != "RE" | is.na(retirement_year) | retirement_year > data_year |
+                       (retirement_year == data_year & (is.na(retirement_month) | retirement_month >= month)),
+         in_operation = status %in% operating_statuses & started & not_retired,
+         generating = !is.na(generation) & generation > 0,
+         storage = prime_mover %in% storage_prime_movers,
+         operating_capacity_mwh = if_else(!storage & (in_operation | generating),
+                                          nameplate_capacity * hours, 0)) %>%
+  group_by(year, month, plant_id) %>%
+  summarize(operating_capacity_mwh = sum(operating_capacity_mwh, na.rm = TRUE), # MWh at nameplate capacity while operating, storage excluded
+            storage_generation = sum(if_else(storage, generation, 0), na.rm = TRUE), # MWh, left out of the capacity factor
+            storage_only = all(storage)) %>% # plants with only storage have no capacity factor
+  ungroup()
+
+save_output_data(plant_operating_capacity_monthly, "data/1_production_model/outputs", glue::glue("plant_operating_capacity_monthly.RDS"))
 
 # creating named vector of final variable order and variable name included in generator file
   final_vars_monthly <- generator_nonmetric_monthly

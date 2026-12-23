@@ -446,7 +446,7 @@ eia_860_combined <-
             dfs_860$retired_and_canceled,
             dfs_860$operating_pr,
             dfs_860$retired_pr) %>% 
-  select(any_of(names(dfs_860$operable)), retirement_year) # keeping only columns in operable file and retirement year from retired and canceled
+  select(any_of(names(dfs_860$operable)), retirement_year, retirement_month) # keeping only columns in operable file and retirement year and month from retired and canceled (the month is used for plant capacity factors)
 
 
 dfs_860_final <-
