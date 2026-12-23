@@ -90,7 +90,11 @@ epa_vars_to_keep <-
 epa <- check_file_exists(glue::glue("data/1_production_model/clean_data/epa/{params$eGRID_year}/epa_clean.RDS")) %>%
        select(all_of(temporal_res_cols), any_of(epa_vars_to_keep)) %>% # keeping only necessary variables
        mutate(plant_name = if_else(plant_id == "50030", "R S Nelson", plant_name), 
-              plant_id = if_else(plant_id == "50030", "1393", plant_id)) # EPA reports R S Nelson (EIA plant 1393) under 50030 (units 1A, 2A) and 1393 (unit 6)
+              plant_id = if_else(plant_id == "50030", "1393", plant_id)) %>% # EPA reports R S Nelson (EIA plant 1393) under 50030 (units 1A, 2A) and 1393 (unit 6)
+       mutate(bayswater_2 = plant_id == "55699" & unit_id == "2",
+              plant_name = if_else(bayswater_2, "Jamaica Bay Peaking", plant_name),
+              plant_id = if_else(bayswater_2, "56141", plant_id)) %>% # EPA reports Jamaica Bay Peaking (EIA plant 56141, generator 2) as Bayswater 55699 unit 2
+       select(-bayswater_2)
 
 ## EIA ------------
 
@@ -1474,12 +1478,16 @@ estimated_so2_emissions_content <-
             by = c("plant_id", "unit_id" = "boiler_id")) %>% 
   mutate(so2_removal_efficiency_rate_at_annual_operating_factor = 
            if_else(is.na(so2_removal_efficiency_rate_at_annual_operating_factor), 0, 
-                   so2_removal_efficiency_rate_at_annual_operating_factor)) %>%  
+                   so2_removal_efficiency_rate_at_annual_operating_factor)) %>%
+  # fluidized bed factors already include in-bed sorbent capture; where SO2 removal is reported,
+  # use the standard factor with the reported removal instead, so the capture is counted once
+  mutate(botfirty_ef = if_else(grepl("FLUIDIZED", botfirty) & so2_removal_efficiency_rate_at_annual_operating_factor > 0,
+                               NA_character_, botfirty)) %>%
   left_join(emission_factors_all %>%
-              select(prime_mover, botfirty, so2_ef, so2_flag, unit_flag, primary_fuel_type) %>% 
+              select(prime_mover, botfirty, so2_ef, so2_flag, unit_flag, primary_fuel_type) %>%
               mutate(botfirty = if_else(botfirty %in% c("null", "N/A"), NA_character_, botfirty)) %>% # fill null or N/A botfirty with NA
-                       distinct(), 
-            by = c("prime_mover", "botfirty", "primary_fuel_type")) %>%
+                       distinct(),
+            by = c("prime_mover", "botfirty_ef" = "botfirty", "primary_fuel_type")) %>%
   mutate(avg_sulfur_content = if_else(so2_flag == "S" & !is.na(so2_flag), avg_sulfur_content, 1), 
          so2_mass = if_else(unit_flag == "PhysicalUnits",
                             (so2_ef * avg_sulfur_content * fuel_consum * (1 - so2_removal_efficiency_rate_at_annual_operating_factor)) / 2000,
@@ -1549,10 +1557,14 @@ estimated_so2_emissions_content_pr <- # estimate SO2 mass for PR coal plants
   summarize(fuel_consum = sum(fuel_consum, na.rm = TRUE), 
             heat_input = sum(heat_input, na.rm = TRUE)) %>% 
   ungroup() %>% 
-  left_join(so2_pr, by = c(temporal_res_cols, "primary_fuel_type" = "fuel_type", "prime_mover")) %>% 
+  left_join(so2_pr, by = c(temporal_res_cols, "primary_fuel_type" = "fuel_type", "prime_mover")) %>%
+  # fluidized bed factors already include in-bed sorbent capture; where SO2 removal is reported,
+  # use the standard factor with the reported removal instead, so the capture is counted once
+  mutate(botfirty_ef = if_else(grepl("FLUIDIZED", botfirty) & coalesce(so2_removal_efficiency_rate_at_annual_operating_factor, 0) > 0,
+                               "null", botfirty)) %>%
   left_join(emission_factors_all %>%
               select(prime_mover, botfirty, so2_ef, so2_flag, unit_flag, primary_fuel_type),
-            by = c("prime_mover", "botfirty", "primary_fuel_type")) %>%
+            by = c("prime_mover", "botfirty_ef" = "botfirty", "primary_fuel_type")) %>%
   mutate(so2_mass = if_else(unit_flag == "PhysicalUnits", 
                             (so2_ef * avg_sulfur_content * fuel_consum * (1 - so2_removal_efficiency_rate_at_annual_operating_factor)) / 2000,
                             (so2_ef * avg_sulfur_content * heat_input * (1 - so2_removal_efficiency_rate_at_annual_operating_factor)) / 2000), 
