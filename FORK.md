@@ -11,6 +11,7 @@ The `main` branch of this repository reflects the code in the `development` bran
 - Changes are not sent upstream as pull requests.
 - Upstream fixes may be cherry-picked as needed; regular merges become harder as the code diverges.
 - Supported data years: 2018 and later. Grid gross loss exists only for years with a committed Open Grid Emissions file in `static_tables/oge_ggl/` (2024 and later), so runs for earlier years get no GGL sheet and the monthly formatting fails.
+- Known, expected differences from Open Grid Emissions are listed in [OGE_DEPARTURES.md](OGE_DEPARTURES.md).
 
 ## Divergences from upstream
 
