@@ -40,9 +40,9 @@ Add an entry when a fix is declined as out of scope or when a known difference i
 
 - **CHP flag:** eGRID flags a plant as CHP if EIA-860, EIA-923 or the previous eGRID year says so (`plant_file_create.R`). OGE flags only plants whose EIA-923 fuel for electricity is less than total fuel.
 - **Where it matters:** both adjust the same plants. In 2025 every plant reporting fuel for heat has the EIA-923 CHP flag. The extra eGRID flags (162 in 2025) have an electric allocation factor of 1 and change no emissions. About 43 plants flagged by EIA-860 or the previous eGRID get no flag because they have no EIA-923 fuel; none of them reports fuel for heat.
-- **CHP database:** neither project uses one. eGRID's `chp_database_{year}.csv` is joined with `left_join`, so it never flags a plant. #51 (open) stops reading it.
+- **CHP database:** neither project uses one. eGRID's `chp_database_{year}.csv` is joined with `left_join`, so it never flags a plant. #51 stopped reading it.
 - **Electric allocation factor:** both use eGRID's formula with 0.8 and 0.75. eGRID calculates it once from each plant's annual totals; OGE calculates it for each subplant, month and fuel, and reports the fuel-weighted average.
-- **Tracked in:** #46 (open), which moved these notes here from FORK.md.
+- **Tracked in:** #46, which moved these notes here from FORK.md.
 
 ## Facility data where OGE has a gap
 
@@ -50,14 +50,14 @@ These are cases where eGRID handles a facility or a data gap that OGE does not y
 
 | Difference | eGRID | OGE | Tracked in |
 |---|---|---|---|
-| SO2 and NOx that CAMPD leaves blank all year for a unit that ran | Estimated from EIA-923 with eGRID's emission factors (#22 for NOx; #52, open, for SO2) | Left unfilled | [OGE #153](https://github.com/singularity-energy/open-grid-emissions/issues/153) |
+| SO2 and NOx that CAMPD leaves blank all year for a unit that ran | Estimated from EIA-923 with eGRID's emission factors (#22 for NOx; #52 for SO2) | Left unfilled | [OGE #153](https://github.com/singularity-energy/open-grid-emissions/issues/153) |
 | Units that report steam load but no fuel to CAMPD, such as ADM Decatur 10865 | Heat input filled from EIA-923 (#22) | Treated as complete | [OGE #511](https://github.com/singularity-energy/open-grid-emissions/issues/511) |
-| Boilers whose EIA-860 firing type is blank: Yellowstone Energy 50931 BLR1 and BLR2 | Fluidized bed from the state air permit, about 3,126 short tons SO2 (#47, open) | Standard boiler factor, about 31,270 short tons; the permit caps SO2 at 2,476 | [OGE #178](https://github.com/singularity-energy/open-grid-emissions/issues/178) |
-| Frontera 55098, back on the ERCOT grid since 2023 | Included from 2024 (#25, open) | Excluded as not grid connected in every year | [OGE #513](https://github.com/singularity-energy/open-grid-emissions/issues/513), [PR #515](https://github.com/singularity-energy/open-grid-emissions/pull/515) |
+| Boilers whose EIA-860 firing type is blank: Yellowstone Energy 50931 BLR1 and BLR2 | Fluidized bed from the state air permit, about 3,126 short tons SO2 (#47) | Standard boiler factor, about 31,270 short tons; the permit caps SO2 at 2,476 | [OGE #178](https://github.com/singularity-energy/open-grid-emissions/issues/178) |
+| Frontera 55098, back on the ERCOT grid since 2023 | Included from 2024 (#25) | Excluded as not grid connected in every year | [OGE #513](https://github.com/singularity-energy/open-grid-emissions/issues/513), [PR #515](https://github.com/singularity-energy/open-grid-emissions/pull/515) |
 | Okeechobee 60345 OCEC1A–C and York 55524 units 5 and 6, matched in OGE's manual crosswalk | Included | Removed as "Manual CAMD Excluded" | [OGE #514](https://github.com/singularity-energy/open-grid-emissions/issues/514), [PR #515](https://github.com/singularity-energy/open-grid-emissions/pull/515) |
 | Anadarko 3006 CAMPD units 7 and 8 (EIA GEN1 and GEN2), which EIA moved from WFEC GenCo 55655 to Anadarko in 2025 | Counted once, at Anadarko | Counted at Anadarko and again as plant 55655 from the 2024 crosswalk: 52,510 MWh and 38,880 t CO2 | [OGE #516](https://github.com/singularity-energy/open-grid-emissions/issues/516) |
-| OTH fuel at sulfuric acid plants Swift Creek 50474 (units E, F) and Simplot Phosphates 54472 (LURGI, MECS): steam from burning sulfur, no CO2 | Coded WH, zero emissions; Simplot keeps 1,260 t from its gas units (#35, open) | Coded MSB from heat content: about 315,000 t CO2 at Swift Creek and 288,000 t at Simplot. 50473 is also MSB but reports nothing in 2025 | [OGE #518](https://github.com/singularity-energy/open-grid-emissions/issues/518) |
+| OTH fuel at sulfuric acid plants Swift Creek 50474 (units E, F) and Simplot Phosphates 54472 (LURGI, MECS): steam from burning sulfur, no CO2 | Coded WH, zero emissions; Simplot keeps 1,260 t from its gas units (#35) | Coded MSB from heat content: about 315,000 t CO2 at Swift Creek and 288,000 t at Simplot. 50473 is also MSB but reports nothing in 2025 | [OGE #518](https://github.com/singularity-energy/open-grid-emissions/issues/518) |
 
 ## Not yet compared
 
-- **Fluidized bed coal SO2.** eGRID uses EIA's fluidized bed factors, which include in-bed sorbent capture, and counts Schedule 8C removal only where EIA's factor isn't used (#49, open). Whether OGE counts in-bed capture once or twice hasn't been checked. [OGE #248](https://github.com/singularity-energy/open-grid-emissions/issues/248) covers its fluidized bed SO2 factors.
+- **Fluidized bed coal SO2.** eGRID uses EIA's fluidized bed factors, which include in-bed sorbent capture, and counts Schedule 8C removal only where EIA's factor isn't used (#49). Whether OGE counts in-bed capture once or twice hasn't been checked. [OGE #248](https://github.com/singularity-energy/open-grid-emissions/issues/248) covers its fluidized bed SO2 factors.
