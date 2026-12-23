@@ -29,6 +29,13 @@ Add an entry when a fix is declined as out of scope or when a known difference i
 - **Related:** after the biomass-units second pass (#38), unit heat input exceeds EIA-923 total fuel by 30–46% at four plants (10017, 10244, 54638, 50472). Fuel at the prime-mover level is spread across CAMPD units and is also counted at the added biomass boilers. A fuel-based estimate, as OGE makes, would avoid this.
 - **Tracked in:** #34 (closed as not planned). PR #44 implemented fuel weighting and was closed without merging; its description has the full analysis, and the branch `2025_P1-issue34-multifuel-co2` is kept.
 
+### Some plants are stored under their EPA plant ID
+
+- **eGRID:** where EPA CAMPD and EIA give a plant different IDs, eGRID stores it under the EPA ID and folds the EIA plant into it, using `xwalk_oris_epa.csv`. One EPA plant can stand for more than one EIA plant: for example H F Lee (EPA 2709) is EIA's Wayne County (7538) and Lee Combined Cycle (58215).
+- **OGE:** uses EIA plant IDs for every plant, and maps CAMPD units to them with the EPA–EIA crosswalk.
+- **Where it matters:** comparisons by plant ID. In 2025, 25 of the plants in OGE's file and not in eGRID's are EIA plants that eGRID stores under one of 10 EPA IDs. To compare these, map OGE's EIA IDs to eGRID's EPA IDs with `xwalk_oris_epa.csv` first. Matched this way, 24 of the 25 pairs have the same subregion in both models.
+- **West Marinette:** eGRID stores West Marinette 34 (EIA 7799) under West Marinette (EPA 4076), in RFCW. OGE keeps 7799 separate, in MROE, and also puts 4076 in RFCW. EPA's eGRID2023 had 4076 in MROE. It moved to RFCW in eGRID2024, when EIA-860 changed the plant's NERC region from MRO to RFC. Marinette is in Wisconsin Public Service territory, next to Pulliam (MROE), so MROE may be right for both plants. This is unresolved.
+
 ## Facility data where OGE has a gap
 
 These are cases where eGRID handles a facility or a data gap that OGE does not yet handle. OGE issues are open for each, so the difference should go away once OGE adopts a fix.
