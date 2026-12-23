@@ -159,6 +159,14 @@ heat_not_reported <-
   summarize(so2_nox_not_reported = all(is.na(so2_mass_short_tons)) & all(is.na(nox_mass_short_tons)), .groups = "drop") %>%
   mutate(heat_not_reported = TRUE)
 
+# Units that ran during the year but left SO2 blank every day, mostly units in NOx-only programs. Blank means not monitored, so keep it NA to be estimated in the unit file
+so2_not_reported <-
+  emissions_data_r %>%
+  group_by(facility_id, unit_id) %>%
+  filter(any(sum_of_the_operating_time > 0, na.rm = TRUE), all(is.na(so2_mass_short_tons))) %>%
+  distinct(facility_id, unit_id) %>%
+  mutate(so2_not_reported = TRUE)
+
 emissions_data_r_2 <-
   emissions_data_r %>%
   group_by(pick(all_of(emissions_groupby_cols))) %>%
@@ -167,9 +175,12 @@ emissions_data_r_2 <-
   ungroup() %>%
   # set unreported heat input as NA for all months, along with SO2 and NOx if neither is reported, so they are estimated in the unit file
   left_join(heat_not_reported, by = c("facility_id", "unit_id")) %>%
+  left_join(so2_not_reported, by = c("facility_id", "unit_id")) %>%
   mutate(heat_input_mmbtu = if_else(coalesce(heat_not_reported, FALSE), NA_real_, heat_input_mmbtu),
-         across(c(so2_mass_short_tons, so2_rate_lbs_mmbtu, nox_mass_short_tons, nox_rate_lbs_mmbtu),
-                ~ if_else(coalesce(so2_nox_not_reported, FALSE), NA_real_, .x))) %>%
+         across(c(nox_mass_short_tons, nox_rate_lbs_mmbtu),
+                ~ if_else(coalesce(so2_nox_not_reported, FALSE), NA_real_, .x)),
+         across(c(so2_mass_short_tons, so2_rate_lbs_mmbtu),
+                ~ if_else(coalesce(so2_not_reported, FALSE), NA_real_, .x))) %>%
   select(all_of(emissions_select_cols)) %>% # will only keep temporal_res columns specified by params$temporal_res
   distinct()
 
